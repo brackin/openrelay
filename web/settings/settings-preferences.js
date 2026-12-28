@@ -11,6 +11,7 @@ pushHelp.textContent =
   /Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent)
     ? 'In Safari, open Settings → Websites → Notifications and allow Relay. Then return here.'
     : 'Open site controls beside the address bar, then Site settings → Notifications → Allow. Return here to finish setup.';
+/** @type {Record<string, string>} */
 const pushLabels = {
   on: 'Turn off',
   enabling: 'Updating…',
@@ -54,12 +55,14 @@ const selfUpdate = $('input#cli-self-update');
 /** @type {string | null} */
 let cliVersion = null;
 let checkingCLI = false;
+let policyVersion = '0';
 /** @param {string} text */
 function cliStatus(text) {
   $('#cli-updates-status').textContent = text;
 }
-/** @param {{ allowed: boolean }} choice */
-function renderSelfUpdate({ allowed }) {
+/** @param {{ allowed: boolean,updated_at?:string|null }} choice */
+function renderSelfUpdate({ allowed, updated_at }) {
+  policyVersion = updated_at ?? '0';
   selfUpdate.checked = allowed;
   selfUpdate.disabled = false;
   $('#cli-updates').setAttribute('aria-busy', 'false');
@@ -108,11 +111,15 @@ selfUpdate.addEventListener('change', async () => {
   $('#cli-updates').setAttribute('aria-busy', 'true');
   cliStatus('Saving…');
   try {
-    const result = await api('/client/self-update', { method: 'PUT', data: { allowed } });
+    const result = await api('/client/self-update', {
+      method: 'PUT',
+      expected: policyVersion,
+      data: { allowed },
+    });
     if (epoch === state.epoch) renderSelfUpdate(result.self_update);
   } catch (error) {
     if (epoch !== state.epoch) return;
-    renderSelfUpdate({ allowed: !allowed });
+    renderSelfUpdate({ allowed: !allowed, updated_at: policyVersion });
     if (!unauthorized(error)) cliStatus('The setting wasn’t saved. ' + error.message);
   }
 });

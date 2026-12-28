@@ -40,7 +40,7 @@ test('sender, conversation, content type and invalid chronology break message ru
   const first = message('2026-11-20T12:34:03Z');
   for (const next of [
     message('2026-11-20T12:34:04Z', { sender_id: 'agt_grok' }),
-    message('2026-11-20T12:34:04Z', { thread_id: 'thr_random' }),
+    message('2026-11-20T12:34:04Z', { thread_id: 'thr_channel_projects' }),
     message('2026-11-20T12:34:04Z', { type: 'json' }),
     message('2026-11-20T12:34:02Z'),
     message('invalid'),

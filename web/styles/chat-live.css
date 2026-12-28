@@ -2,7 +2,7 @@
    a single ring moves beside the status. */
 .working-row {
   display: flex;
-  gap: var(--space-3);
+  gap: var(--message-gap);
   min-width: 0;
   padding: var(--space-2) var(--space-3);
   white-space: nowrap;
@@ -13,17 +13,17 @@
 .working-copy {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
+  gap: var(--space-0-5);
   align-content: start;
   min-width: 0;
 }
 .working-name {
   overflow: hidden;
   color: var(--ink);
-  font-size: var(--text-sm);
+  font-size: var(--text-chat);
   font-weight: 600;
   letter-spacing: var(--tracking-heading);
-  line-height: 18px;
+  line-height: 20px;
   text-overflow: ellipsis;
 }
 .working-elapsed {
@@ -137,7 +137,7 @@
 .thread-working,
 .conversation-working {
   flex-shrink: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: var(--leading-snug);
 }
@@ -220,7 +220,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-float);
   color: var(--ink);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
   transition:
@@ -367,7 +367,7 @@
 #missed-count {
   margin-left: auto;
   color: var(--accent);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -378,7 +378,7 @@
 /* On its own, as wide as a day's divider, in accent. */
 .new-messages-divider {
   color: var(--accent);
-  font-size: var(--text-2xs);
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .new-messages-divider:before,
@@ -391,17 +391,46 @@
 .mobile-nav {
   position: relative;
 }
-.mobile-nav svg {
+.mobile-nav svg,
+.topic-back-short svg {
+  flex: none;
   width: 20px;
   height: 20px;
   stroke-width: 1.8;
 }
-/* Unread elsewhere is a dot on the menu icon's corner; the count is in the button's name, and
-   the Inbox bell beside it keeps the only number in the header. */
+#open-nav,
+#close-nav,
+.topic-back-short {
+  min-height: var(--touch-target);
+  color: var(--ink-secondary);
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+#open-nav {
+  padding: 0 var(--space-2) 0 0;
+}
+#close-nav {
+  grid-area: 1 / 2;
+  max-width: min(52vw, 320px);
+  gap: var(--space-1);
+  padding: 0 0 0 var(--space-2);
+}
+#close-nav span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#close-nav svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+/* The chat list signals unread conversations. The bell keeps the only count in the header. */
 .nav-unread {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: var(--space-1-5);
+  right: -3px;
   width: 8px;
   height: 8px;
   overflow: hidden;
@@ -450,7 +479,7 @@
   }
 }
 .message-receipt [data-receipt-count] {
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 18px;
@@ -538,7 +567,7 @@
   display: grid;
   place-items: center;
   width: min(248px, 100%);
-  margin: 0 auto var(--space-5);
+  margin: 0 auto var(--space-4);
 }
 .agent-network svg,
 .agent-network img {
@@ -550,7 +579,7 @@
   stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke: var(--agent-ink);
+  stroke: var(--ink-secondary);
 }
 .agent-network rect,
 .agent-network .routes {
@@ -563,28 +592,16 @@
 .agent-network rect {
   fill: var(--surface);
 }
-.agent-network g:nth-of-type(2) {
-  stroke: var(--avatar-peach-ink);
-}
-.agent-network g:nth-of-type(3) {
-  stroke: var(--success);
-}
-.agent-network g:nth-of-type(4) {
-  stroke: var(--accent);
-}
 .agent-network img {
   position: relative;
   padding: var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-composer);
   background: var(--surface);
-  box-shadow: var(--shadow-raised);
 }
 #first-agent p {
   max-width: 36ch;
   margin-inline: auto;
 }
-@media (max-height: 590px) {
+@container workspace (max-height: 590px) {
   .agent-network {
     display: none;
   }
@@ -600,17 +617,52 @@
 .first-agent-actions > * {
   min-height: var(--touch-target);
 }
-.message-column:has(> .message-empty:not([hidden])) {
+#first-agent-dismiss {
+  color: var(--ink-secondary);
+}
+.message-column:has(> #message-empty:not([hidden])) {
   margin-block: auto;
+}
+/* Once there are messages, keep setup available above them without lifting the
+   conversation off the composer. Let the actions wrap under the copy in a narrow pane. */
+#first-agent:has(~ .messages:not(:empty)) {
+  container: reminder / inline-size;
+  display: grid;
+  gap: var(--space-1) var(--space-5);
+  text-align: start;
+}
+#first-agent:has(~ .messages:not(:empty)) .agent-network {
+  display: none;
+}
+#first-agent:has(~ .messages:not(:empty)) :is(h2, p) {
+  margin: 0;
+  max-width: none;
+  font-size: var(--text-sm);
+}
+#first-agent:has(~ .messages:not(:empty)) .first-agent-actions {
+  justify-content: flex-start;
+  margin-top: 0;
+}
+#first-agent:has(~ .messages:not(:empty)) .button {
+  padding-inline: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--accent);
+}
+#first-agent:has(~ .messages:not(:empty)) .button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@container reminder (min-width: 500px) {
+  .first-agent-actions {
+    grid-area: 1 / 2 / 3;
+    justify-self: end;
+  }
 }
 .message-empty {
   padding: var(--space-4) var(--space-2);
   overflow-wrap: anywhere;
   text-wrap: balance;
-}
-.message-empty h2 {
-  font-size: var(--text-title-sm);
-  letter-spacing: var(--tracking-title);
 }
 .message-empty p {
   font-size: var(--text-base);
@@ -648,14 +700,6 @@
 .empty-symbol .person-avatar:nth-child(2):not(:last-child) {
   z-index: 1;
 }
-@media (max-width: 480px) {
-  .message-empty h2 {
-    font-size: var(--text-dialog);
-  }
-  .message-empty p {
-    font-size: var(--text-sm);
-  }
-}
 @container workspace (max-height: 400px) {
   .message-empty {
     padding-block: var(--space-1);
@@ -673,7 +717,7 @@
   border-bottom: 1px solid var(--warning-line);
   background: var(--warning-soft);
   color: var(--warning);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 .error-banner .text-button {
   flex-shrink: 0;

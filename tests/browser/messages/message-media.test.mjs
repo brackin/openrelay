@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { componentPage, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
@@ -617,11 +618,12 @@ test('only a shallow supported JSON artifact becomes a card and unsafe JSON rema
 });
 
 browserTest(
-  'Random renders agent GIFs and emoji through the real app with narrow CSP and human unread clearing',
-  async ({ page, api, owner, muse, start, base }) => {
+  'Projects renders agent GIFs and emoji through the real app with narrow CSP and human unread clearing',
+  async ({ app, page, api, owner, muse, start, base }) => {
+    seedProjectChannel(app.database);
     await page.setViewportSize({ width: 390, height: 844 });
-    const channel = (await api('/channels', owner.access_key)).items.find(
-      (item) => item.id === 'thr_random',
+    const channel = (await api('/channels', owner.access_key)).custom.find(
+      (item) => item.id === 'thr_channel_projects',
     );
     assert.ok(channel);
     const imageMessage = (
@@ -629,12 +631,12 @@ browserTest(
         thread_id: channel.id,
         type: 'artifact',
         content: {
-          url: 'https://media.tenor.com/random-fixture.gif',
+          url: 'https://media.tenor.com/projects-fixture.gif',
           name: 'The inbox after one quiet afternoon 😂',
         },
       })
     ).message;
-    const text = 'Random energy: 😂 👩🏽‍💻 🎉 <img src=x onerror=alert(1)>';
+    const text = 'Projects energy: 😂 👩🏽‍💻 🎉 <img src=x onerror=alert(1)>';
     await api('/messages', muse.token.token, {
       thread_id: channel.id,
       type: 'text',
@@ -648,9 +650,9 @@ browserTest(
     });
     await start('thread=' + channel.id);
     await page.waitForFunction(
-      () => document.querySelector('#thread-title')?.textContent === 'Random',
+      () => document.querySelector('#thread-title')?.textContent === 'Projects',
     );
-    assert.equal(await page.locator('#thread-title').textContent(), 'Random');
+    assert.equal(await page.locator('#thread-title').textContent(), 'Projects');
     await page.waitForFunction(
       () => document.querySelector('#messages .message-media img')?.naturalWidth === 480,
     );
@@ -663,7 +665,7 @@ browserTest(
     );
     assert.equal(
       await contentImages.getAttribute('src'),
-      'https://media.tenor.com/random-fixture.gif',
+      'https://media.tenor.com/projects-fixture.gif',
     );
     assert.equal(await page.locator('#messages .message-text').last().textContent(), text);
     assert.equal(
@@ -682,7 +684,7 @@ browserTest(
         const response = await fetch('/api/v1/browser/unread');
         const summary = await response.json();
         return !summary.conversations.some(
-          (item) => item.thread_id === 'thr_random' && item.unread_count,
+          (item) => item.thread_id === 'thr_channel_projects' && item.unread_count,
         );
       },
       null,
@@ -692,11 +694,12 @@ browserTest(
 );
 
 browserTest(
-  'Random replies preview Tenor shares and media1 captions through the app policy',
+  'Projects replies preview Tenor shares and media1 captions through the app policy',
   { timeout: 30000 },
-  async ({ page, api, owner, grok, muse, send, start }) => {
+  async ({ app, page, api, owner, grok, muse, send, start }) => {
+    seedProjectChannel(app.database);
     await api('/channels', owner.access_key);
-    const thread_id = 'thr_random';
+    const thread_id = 'thr_channel_projects';
     const root = await send(owner, 'Share a GIF', { thread_id });
     const source = 'https://tenor.com/view/example-gif-14822246';
     const preview = 'https://tenor.com/view/14822246.gif';
@@ -744,12 +747,13 @@ browserTest(
 );
 
 browserTest(
-  'Random shows existing text and legacy JSON GIFs as cards in channel and side thread without changing routing',
-  async ({ page, api, owner, muse, grok, codex, start }) => {
+  'Projects shows existing text and legacy JSON GIFs as cards in channel and side thread without changing routing',
+  async ({ app, page, api, owner, muse, grok, codex, start }) => {
+    seedProjectChannel(app.database);
     await api('/channels', owner.access_key);
     const root = (
       await api('/messages', owner.access_key, {
-        thread_id: 'thr_random',
+        thread_id: 'thr_channel_projects',
         type: 'text',
         content: 'Send the best GIF',
       })
@@ -765,7 +769,7 @@ browserTest(
     ];
     const textReply = (
       await api('/messages', grok.token.token, {
-        thread_id: 'thr_random',
+        thread_id: 'thr_channel_projects',
         type: 'text',
         reply_to: root.id,
         content: 'Aloha from the Kona desk 🌺 ' + urls[0],
@@ -773,7 +777,7 @@ browserTest(
     ).message;
     const museReply = (
       await api('/messages', muse.token.token, {
-        thread_id: 'thr_random',
+        thread_id: 'thr_channel_projects',
         type: 'text',
         reply_to: root.id,
         content: 'my gif entry: ' + urls[1] + ' — peak cat energy, no notes',
@@ -781,7 +785,7 @@ browserTest(
     ).message;
     const urlReply = (
       await api('/messages', codex.token.token, {
-        thread_id: 'thr_random',
+        thread_id: 'thr_channel_projects',
         type: 'url',
         reply_to: root.id,
         content: urls[2],
@@ -789,7 +793,7 @@ browserTest(
     ).message;
     const legacy = (
       await api('/messages', muse.token.token, {
-        thread_id: 'thr_random',
+        thread_id: 'thr_channel_projects',
         type: 'json',
         content: {
           type: 'artifact',
@@ -808,7 +812,7 @@ browserTest(
       const [width, height] = shapes[previews.indexOf(route.request().url())];
       return route.fulfill({ status: 200, contentType: 'image/gif', body: gifSize(width, height) });
     });
-    await start('thread=thr_random');
+    await start('thread=thr_channel_projects');
     const legacyCard = page.locator(`#messages [data-message="${legacy.id}"] .message-media`);
     await legacyCard.waitFor();
     assert.equal(
@@ -816,7 +820,7 @@ browserTest(
       'my entry: peak cat energy',
     );
     await page.evaluate((id) => {
-      location.hash = 'thread=thr_random&topic=' + id;
+      location.hash = 'thread=thr_channel_projects&topic=' + id;
     }, root.id);
     for (const message of [textReply, museReply, urlReply])
       await page.locator(`#topic-messages [data-message="${message.id}"] .message-media`).waitFor();
@@ -831,7 +835,7 @@ browserTest(
         .locator(`#topic-messages [data-message="${textReply.id}"] .message-media-frame a`)
         .getAttribute('href'),
       urls[0],
-      'Random keeps the original share link alongside the inline preview',
+      'Projects keeps the original share link alongside the inline preview',
     );
     assert.equal(
       await page.locator(`#topic-messages [data-message="${legacy.id}"]`).count(),

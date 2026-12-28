@@ -52,6 +52,7 @@ await writeFile(
 await cp('skills/openrelay/references', directory + '/references', { recursive: true });
 
 // npm names its output after the manifest. Always publish under a stable download name.
+/** @param {string} cwd @param {string} filename */
 async function publish(cwd, filename) {
   // Use npm's own entry point when launched by npm, including on Windows where npm is a .cmd shim.
   const npm = process.env.npm_execpath;

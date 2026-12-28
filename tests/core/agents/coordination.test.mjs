@@ -36,6 +36,7 @@ test('upgrades preserve the original and all owner-published instructions', asyn
     '0053_discussion_defaults',
     '0055_reply_guidance',
     '0063_proactive_workspace_defaults',
+    '0073_team_instructions',
   ]
     .map((name) => readFileSync('migrations/' + name + '.sql', 'utf8'))
     .join('\n');
@@ -137,13 +138,13 @@ test('publishing creates an immutable revision without sending messages', async 
   assert.equal(publication.data.created, true);
   assert.equal(publication.data.version, 2);
   assert.equal(publication.data.notifications, undefined);
-  // The first authenticated request enrolls the workspace in its two built-in channels.
+  // The first authenticated request enrolls the workspace in Team.
   assert.deepEqual(
     db
       .prepare('SELECT id FROM threads ORDER BY id')
       .all()
       .map((row) => row.id),
-    ['thr_random', 'thr_team'],
+    ['thr_team'],
   );
   for (const table of ['messages', 'deliveries', 'coordination_notifications'])
     assert.equal(await count(table), 0, table);

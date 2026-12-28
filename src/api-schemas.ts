@@ -28,6 +28,10 @@ export const Principal = component('Principal', {
   name: id,
   kind: principalKind,
   description: z.string().min(0).max(500).optional(),
+  avatar: z.string().nullish(),
+  can_invite_agents: z.literal([0, 1]).optional(),
+  can_help_owner_login: z.literal([0, 1]).optional(),
+  revision: z.int().nonnegative().optional(),
   active: z.literal([0, 1]),
   archived_at: nullableDate.optional(),
   created_at: date,
@@ -43,6 +47,10 @@ export const Message = component('Message', {
   seq: z.int().min(1),
   thread_id: id,
   sender_id: id,
+  idempotency_key: z
+    .string()
+    .optional()
+    .describe('Original send key on full messages. Omitted from compact reads.'),
   sender_name: z
     .string()
     .nullable()
@@ -67,17 +75,41 @@ export const Message = component('Message', {
     .describe('Choose explicit recipients before replying.'),
   created_at: date,
   edited_at: editedAt,
+  revision: nonnegativeInteger.optional(),
   acked_at: nullableDate.optional(),
   reactions: z.array(ReactionSummary).optional(),
 });
+export const SearchHit = z.object({
+  id,
+  seq: z.int(),
+  thread_id: id,
+  topic_root_id: nullableId,
+  sender_id: id,
+  sender_name: z.string(),
+  thread_title: z.string(),
+  thread_kind: threadKind,
+  snippet: z.string(),
+  created_at: date,
+});
+
 export const Thread = component('Thread', {
+  revision: nonnegativeInteger.optional(),
   id,
   kind: threadKind.optional(),
-  participants: z.array(participant).optional(),
+  participants: z
+    .array(
+      participant.extend({
+        avatar: z.string().nullish(),
+        sent_count: nonnegativeInteger.optional(),
+      }),
+    )
+    .optional(),
   title: z.string().min(1).max(120),
   created_by: id,
   created_at: date,
-  cursor: z.union([z.int().min(1), z.string().regex(/^activity:[0-9]+:[0-9]+$/)]).optional(),
+  cursor: z
+    .union([z.int().min(1), z.string().regex(/^activity:[0-9]+:[0-9]+(?::[0-9]+:[0-9]+)?$/)])
+    .optional(),
   message_count: z.int().min(0).optional(),
   last_message_seq: z.int().nullish(),
   last_message: z
@@ -114,6 +146,7 @@ const DeliveryReadReceipt = component('DeliveryReadReceipt', {
   recipient_id: id,
   name: id,
   kind: principalKind,
+  settled: z.boolean().optional(),
   read_at: nullableDate,
   acked_at: nullableDate,
 });
@@ -145,6 +178,10 @@ const ReactionEvent = component('ReactionEvent', {
 export const pagination = { next_cursor: decimal, has_more: z.boolean() };
 export const ReactionUpdates = component('ReactionUpdates', {
   items: z.array(ReactionEvent),
+  history_truncated: z
+    .boolean()
+    .optional()
+    .describe('Earlier visible reactions exist. Use after=0 to replay them.'),
   ...pagination,
 });
 export const ErrorBody = component('Error', {
@@ -260,6 +297,7 @@ const Topic = component('Topic', {
 export const TopicPage = component('TopicPage', { items: z.array(Topic), ...pagination });
 export const TopicStatus = component('TopicStatus', {
   id,
+  topic_revision: nonnegativeInteger.optional(),
   reply_count: nonnegativeInteger,
   reply_participant_ids: replyParticipantIds,
   last_seq: positiveInteger,
@@ -268,6 +306,8 @@ export const TopicStatus = component('TopicStatus', {
   ...topicState,
 });
 export const TopicBranch = component('TopicBranch', {
+  following_revision: nonnegativeInteger.optional(),
+  topic_revision: nonnegativeInteger.optional(),
   root: Message,
   thread_id: id,
   items: z.array(Message),

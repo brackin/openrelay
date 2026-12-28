@@ -4,22 +4,19 @@
 // Only absorbPeople and absorbThread write to the chat's directories.
 /** @import { Message, Person, Thread } from '../types.js' */
 /** @import { ChatState, PaneName } from './chat-state.js' */
+import { isRecord } from '../shared/api-client.js';
 import { messageTextPreview } from '../messages/message-formatting.js';
 import { profileIcon } from './conversation-view.js';
 import { clockTime } from '../shared/time.js';
 import { el } from '../shared/dom.js';
-import { PANES, sharedChannel } from './chat-state.js';
-
-/** @param {unknown} value @returns {Record<string, unknown> | null} */
-const contentRecord = (value) =>
-  value && typeof value === 'object' ? /** @type {Record<string, unknown>} */ (value) : null;
+import { PANES, TEAM_THREAD_ID } from './chat-state.js';
 
 /** @param {Partial<Message> | null | undefined} message */
 export function contentText(message) {
   if (!message) return '';
   if (typeof message.content === 'string') return message.content;
   if (message.type === 'artifact') {
-    const artifact = contentRecord(message.content);
+    const artifact = isRecord(message.content) ? message.content : null;
     const label = artifact?.name || artifact?.url;
     return typeof label === 'string' ? label : 'Attachment';
   }
@@ -28,7 +25,7 @@ export function contentText(message) {
 // The kind of a JSON message, such as 'task'.
 /** @param {Partial<Message> | null | undefined} message */
 export function jsonKind(message) {
-  return message?.type === 'json' ? contentRecord(message.content)?.kind : undefined;
+  return message?.type === 'json' && isRecord(message.content) ? message.content.kind : undefined;
 }
 /** @param {number} count @param {string} one @param {string} many */
 export function plural(count, one, many) {
@@ -44,10 +41,16 @@ export function contentPreview(message) {
 export function members(thread) {
   return thread?.members || thread?.participants || [];
 }
+// Conversations decide who belongs. The directory can already have a newer
+// name, avatar or active state for someone on that list.
+/** @param {ChatState} state @param {Thread | null | undefined} thread */
+export function currentMembers(state, thread) {
+  return members(thread).map((person) => state.people.get(person.id) ?? person);
+}
 // A viewer outside a direct conversation sees all its participants.
 /** @param {ChatState} state @param {Thread | null | undefined} thread */
 export function otherMembers(state, thread) {
-  return members(thread).filter((person) => person.id !== state.me?.id);
+  return currentMembers(state, thread).filter((person) => person.id !== state.me?.id);
 }
 // Roster reads must never fetch message bodies.
 /** @param {string} id */
@@ -56,8 +59,14 @@ export const threadMetadataPath = (id) => `/threads/${encodeURIComponent(id)}?me
 // Merges partial person records into the roster by ID.
 /** @param {ChatState} state @param {Person[]} people */
 export function absorbPeople(state, people = []) {
-  for (const person of people)
-    if (person?.id) state.people.set(person.id, { ...state.people.get(person.id), ...person });
+  for (const person of people) {
+    if (!person?.id) continue;
+    const saved = state.people.get(person.id);
+    // Activity pages only carry unversioned participant summaries. Use those
+    // until a full profile arrives, never to roll one back.
+    if (saved?.revision !== undefined && (person.revision ?? -1) < saved.revision) continue;
+    state.people.set(person.id, { ...saved, ...person });
+  }
 }
 // Store thread metadata and its partial roster together. Navigation keys a response by the requested ID.
 /** @param {ChatState} state @param {Thread} thread @param {string} [id] */
@@ -78,8 +87,7 @@ export function isMember(state, thread) {
 }
 /** @param {ChatState} state @param {Thread | null | undefined} thread */
 export function title(state, thread) {
-  const channel = sharedChannel(thread?.id);
-  if (channel) return channel.name;
+  if (thread?.id === TEAM_THREAD_ID) return 'Team';
   if (thread?.kind === 'direct') {
     return (
       otherMembers(state, thread)
@@ -98,13 +106,13 @@ export function avatar(state, name, id) {
 // The pane's conversation: the reply thread's for 'topic', else the open one, else Team.
 /** @param {ChatState} state @param {PaneName} [prefix] */
 export function selectedThread(state, prefix = 'main') {
-  return PANES[prefix].thread(state) || state.threads.get('thr_team');
+  return PANES[prefix].thread(state) || state.threads.get(TEAM_THREAD_ID);
 }
 // Active members other than me, who a message can notify.
 /** @param {ChatState} state @param {Thread | null | undefined} thread */
 export function recipients(state, thread) {
-  return members(thread).filter(
-    (person) => person.id !== state.me?.id && person.active !== 0 && person.active !== false,
+  return otherMembers(state, thread).filter(
+    (person) => person.active !== 0 && person.active !== false,
   );
 }
 // Whether I can write in a conversation: any I can see except someone else's DM.
@@ -127,11 +135,3 @@ export function timeElement(value) {
   element.textContent = clockTime(date);
   return element;
 }
-
-/** Match the message API without altering whitespace or joiners in valid text.
- * @param {string} text */
-export function hasVisibleText(text) {
-  return /[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\u2800]/u.test(text);
-}
-/** Sends and edits share the API's 16 KiB text limit. @param {string} text */
-export const messageTooLong = (text) => new TextEncoder().encode(text).length > 16384;

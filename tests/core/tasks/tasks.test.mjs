@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
@@ -239,6 +240,7 @@ test('explicit acceptance has one revision winner; progress is owner-controlled,
 test('task scope cannot grant source conversation access', async (t) => {
   const f = await conversationFixture(t),
     human = await f.identity('observer', 'human');
+  seedProjectChannel(f.db);
   const source = await f.createMessage({ to: [f.b.id] });
   const task = okay(
     await create(f, {
@@ -259,7 +261,10 @@ test('task scope cannot grant source conversation access', async (t) => {
     source.thread_id,
   );
   await expectStatus(400, create(f, { thread_id: source.thread_id, requested_to: f.c.id }));
-  await expectStatus(400, create(f, { thread_id: 'thr_random', source_message_id: source.id }));
+  await expectStatus(
+    400,
+    create(f, { thread_id: 'thr_channel_projects', source_message_id: source.id }),
+  );
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
     .run(source.thread_id, f.b.id);
@@ -421,8 +426,8 @@ test('additive migration preserves existing identities and message deliveries', 
     ['principals', 'tokens', 'messages', 'deliveries'].map((table) => rows(f, table)),
   );
   // Migration 0064 adds archived_at, null for existing principals.
-  assert.ok(after[0].every((row) => row.archived_at === null));
-  after[0] = after[0].map(({ archived_at: _archived, ...row }) =>
+  assert.ok(after[0].every((row) => row.archived_at === null && row.revision === 0));
+  after[0] = after[0].map(({ archived_at: _archived, revision: _revision, ...row }) =>
     Object.assign(Object.create(null), row),
   );
   // Migration 0043 adds edited_at, null until the sender edits a message.
@@ -574,6 +579,7 @@ test('agent-only discussions can request or block on workspace owner without add
 test('two-destination task publication rolls back together and receipt replay hides revoked source metadata', async (t) => {
   const f = await conversationFixture(t),
     source = await f.createMessage({ to: [f.b.id] });
+  seedProjectChannel(f.db);
   const input = {
     requested_to: f.owner.id,
     thread_id: source.thread_id,
@@ -611,17 +617,17 @@ test('two-destination task publication rolls back together and receipt replay hi
   );
   const plain = await create(f, {
     requested_to: f.owner.id,
-    thread_id: 'thr_random',
+    thread_id: 'thr_channel_projects',
     post_to_chat: {},
     idempotency_key: 'source-only-replay',
   });
   assert.equal(plain.status, 201);
   f.db
     .prepare('DELETE FROM thread_members WHERE thread_id=? AND principal_id=?')
-    .run('thr_random', f.a.id);
+    .run('thr_channel_projects', f.a.id);
   const hidden = await create(f, {
     requested_to: f.owner.id,
-    thread_id: 'thr_random',
+    thread_id: 'thr_channel_projects',
     post_to_chat: {},
     idempotency_key: 'source-only-replay',
   });
@@ -688,4 +694,48 @@ test('the shared JSON reader accepts media type parameters but refuses a differe
   assert.equal((await send('application/json-seq')).status, 415);
   assert.equal((await rows(f, 'workspace_tasks')).length, 0);
   assert.equal((await send('Application/JSON; charset=utf-8')).status, 201);
+});
+
+test('reassigning back to the original recipient keeps just one actionable notice', async (t) => {
+  const f = await conversationFixture(t);
+  let task = okay(await create(f, { requested_to: f.b.id }));
+  for (const recipient of [f.c, f.b])
+    task = okay(await change(f, task, '', { requested_to: recipient.id }));
+  const notices = f.db
+    .prepare(`SELECT d.recipient_id,d.settled,d.acked_at
+   FROM task_publications p JOIN deliveries d USING(message_seq) WHERE p.event='assigned' ORDER BY message_seq`)
+    .all();
+  assert.deepEqual(
+    notices.map((n) => [n.recipient_id, n.settled, !!n.acked_at]),
+    [
+      [f.b.id, 1, true],
+      [f.c.id, 1, true],
+      [f.b.id, 0, false],
+    ],
+  );
+});
+test('tasks cannot publish a reply into a closed conversation', async (t) => {
+  const f = await conversationFixture(t);
+  const message = await f.createMessage({ thread_id: 'thr_team' });
+  await expectStatus(
+    200,
+    f.call('/topics/' + message.id + '/closed', {
+      method: 'PUT',
+      key: f.owner.key,
+      body: { closed: true },
+    }),
+  );
+  const context = {
+    thread_id: message.thread_id,
+    source_message_id: message.id,
+    requested_to: f.b.id,
+  };
+  const result = await create(f, context);
+  assert.equal(result.status, 201);
+  assert.notEqual(result.data.message.thread_id, message.thread_id);
+  assert.equal(
+    f.db.prepare('SELECT COUNT(*) n FROM messages WHERE topic_root_id=?').get(message.id).n,
+    0,
+  );
+  await expectStatus(409, create(f, { ...context, post_to_chat: { reply_to: message.id } }));
 });

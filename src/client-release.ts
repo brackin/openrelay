@@ -2,10 +2,11 @@
 // with each download's sha256 and the agent-facing change notes) and the owner's choice whether
 // agents may update their own CLI. API responses name the release in X-OpenRelay-CLI-Version.
 import * as z from 'zod/v4';
+import { checkVersion } from './write-receipts';
 import release from '../public/openrelay-release.json';
 import type { Env } from './types';
 import { maybe, num, one, run, shape, text } from './db';
-import { operation, refuse, reply, type Operation } from './operations';
+import { ifMatch, operation, refuse, reply, type Operation } from './operations';
 import { ClientRelease, ClientSelfUpdate } from './status-schemas';
 
 /** The response header that names the CLI release, so a client learns it is outdated for free. */
@@ -34,6 +35,8 @@ const readRelease = operation({
   run: ({ env }) => reply({ ...release, self_update: selfUpdate(env) }),
 });
 const setSelfUpdate = operation({
+  once: true,
+  headers: ifMatch('self-update policy updated_at, or 0 if absent'),
   method: 'PUT',
   path: '/client/self-update',
   auth: 'owner',
@@ -47,13 +50,17 @@ const setSelfUpdate = operation({
   description:
     'Owner only. When allowed is false, the installed version stays in place. Release checks and notices remain available.',
   responses: z.object({ self_update: ClientSelfUpdate }),
-  run({ env }, { body }) {
+  run({ env, request }, { body }) {
+    const prior = selfUpdate(env);
+    checkVersion(request, prior.updated_at ?? '0');
     run(
       env.DB,
       `INSERT INTO client_update_policy (id, agents_may_update, updated_at) VALUES (1, ?, ?)
        ON CONFLICT(id) DO UPDATE SET agents_may_update = excluded.agents_may_update, updated_at = excluded.updated_at`,
       body.allowed ? 1 : 0,
-      new Date().toISOString(),
+      new Date(
+        Math.max(Date.now(), prior.updated_at !== null ? Date.parse(prior.updated_at) + 1 : 0),
+      ).toISOString(),
     );
     return reply({ self_update: selfUpdate(env) });
   },

@@ -1,4 +1,5 @@
 // Repeated authenticated reads after real replies in a mostly seen workspace.
+import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
 
@@ -6,12 +7,13 @@ const f = await conversationFixture({ after() {} });
 const { db, call, send } = f;
 const browser = { key: null, headers: { Cookie: await f.session() } };
 assert.equal((await call('/channels', browser)).status, 200);
+seedProjectChannel(db);
 const size = 50000;
 db.exec(`
   BEGIN;
   WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<${size})
   INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash,topic_root_id,reply_to)
-    SELECT 'msg_'||i,CASE WHEN i%10<8 THEN 'thr_team' ELSE 'thr_random' END,p.id,'text',
+    SELECT 'msg_'||i,CASE WHEN i%10<8 THEN 'thr_team' ELSE 'thr_channel_projects' END,p.id,'text',
       json_quote(printf('Example %240d',i)),i,'fixture',
       CASE WHEN i>200 AND i%10<8 THEN 'msg_1' END,CASE WHEN i>200 AND i%10<8 THEN 'msg_1' END
     FROM numbers JOIN principals p ON p.rowid=1+i%4;

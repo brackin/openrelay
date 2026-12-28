@@ -1,6 +1,7 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { holdFirst, savedDrafts } from '../../helpers/chat-browser.mjs';
-import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
+import { browserTest, topicButton, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // Failures and changes made elsewhere that the chat must come back from.
 
@@ -70,6 +71,7 @@ browserTest(
 browserTest(
   'an edit that saves after its conversation was left shows as saved on return',
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page } = f;
     const mine = await f.send(f.owner, 'Before');
     await f.start();
@@ -79,7 +81,7 @@ browserTest(
     const save = await holdFirst(page, (request) => request.method() === 'PATCH');
     await page.locator('.message-editor-field').press('Enter');
     const held = await save.reached;
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await waitForAppIdle(page, held);
     const saved = page.waitForResponse((response) => response.request().method() === 'PATCH');
     await save.release();
@@ -117,6 +119,7 @@ browserTest(
     });
     await page.locator('#topic-panel').waitFor({ state: 'hidden' });
     await waitForAppIdle(page, held);
+    assert.equal(await page.locator('#topic-messages .message-editor').count(), 0);
     await save.release();
     assert.equal((await held.response()).status(), 200);
     await waitForAppIdle(page);
@@ -180,6 +183,16 @@ browserTest(
     await page
       .locator(`#messages [data-message="${root.id}"] .reply-closed`)
       .waitFor({ state: 'detached' });
+    await setClosed(f, root.id, true);
+    await page.locator('#topic-closed-note').waitFor();
+    const reopened = page.waitForResponse(
+      (r) => r.url().endsWith('/topics/' + root.id + '/closed') && r.request().method() === 'PUT',
+    );
+    await page.locator('#topic-reopen').click();
+    const response = await reopened;
+    assert.equal(response.status(), 200);
+    assert.equal(response.request().headers()['if-match'], '3');
+    await page.locator('#topic-composer').waitFor();
   },
 );
 
@@ -195,4 +208,48 @@ browserTest('completing a thread does not take focus from a reader who has moved
   await close.release();
   await page.locator('#topic-closed-note').waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'main-message');
+});
+
+browserTest('a slow close only disables completion on its own thread', async (f) => {
+  const { page } = f;
+  const first = await f.send(f.muse, 'Complete the first topic');
+  const second = await f.send(f.muse, 'Independent topic');
+  await f.start('topic=' + first.id);
+  const close = await holdFirst(page, (req) => req.url().endsWith('/closed'));
+  await page.locator('#topic-finish').click();
+  const held = await close.reached;
+  try {
+    assert.equal(await page.locator('#topic-finish').isDisabled(), true);
+    await page.locator('#close-topic').click();
+    await topicButton(page, second).click();
+    await page.locator('#topic-root .message').waitFor();
+    await waitForAppIdle(page, held);
+    assert.equal(await page.locator('#topic-finish').isEnabled(), true);
+    await page.locator('#topic-finish').click();
+    await page.locator('#topic-closed-note').waitFor();
+  } finally {
+    await close.release();
+  }
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('#topic-closed-note').isVisible(), true);
+  assert.equal(await page.locator('#topic-reopen').isEnabled(), true);
+});
+
+browserTest('a close error from before a new sign-in stays out of the new workspace', async (f) => {
+  const { page } = f;
+  const root = await f.send(f.muse, 'Close from the old session');
+  await f.start('topic=' + root.id);
+  const close = await holdFirst(page, (request) => request.url().endsWith('/closed'));
+  await page.locator('#topic-finish').click();
+  const held = await close.reached;
+  const exchange = page.waitForResponse('**/api/v1/session');
+  await page.evaluate((key) => {
+    location.hash = '#access_key=' + key;
+  }, f.owner.access_key);
+  await exchange;
+  await page.locator('#messages .message').first().waitFor();
+  await waitForAppIdle(page, held);
+  await close.release(true);
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('#workspace-error').isHidden(), true);
 });

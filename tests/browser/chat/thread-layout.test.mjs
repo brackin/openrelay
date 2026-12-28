@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { browserTest, waitForAppIdle, topicButton } from '../../helpers/native-browser.mjs';
 import { settleLayout } from '../../helpers/browser.mjs';
@@ -185,8 +186,42 @@ browserTest(
 );
 
 browserTest(
+  'a narrow split view keeps the reply count, unread and closed states and last reply legible',
+  async ({ page, base, owner, muse, grok, codex, send, start }) => {
+    await page.setViewportSize({ width: 965, height: 780 });
+    const closed = await send(muse, 'Final review');
+    for (const sender of [muse, grok, codex])
+      await send(sender, 'Reviewed', { reply_to: closed.id });
+    const response = await page.request.put(base + '/api/v1/topics/' + closed.id + '/closed', {
+      headers: { Authorization: 'Bearer ' + owner.access_key },
+      data: { closed: true },
+    });
+    assert.ok(response.ok());
+    const open = await send(codex, 'Next steps');
+    await send(grok, 'Ready to start', { reply_to: open.id });
+    await start();
+    await topicButton(page, open).click();
+    await page.locator('#topic-messages .message').waitFor();
+    await waitForAppIdle(page);
+    await settleLayout(page);
+
+    // Receipt updates can replace the summary. Measure its labels in one frame.
+    const clipped = await topicButton(page, closed).evaluateAll(([summary]) => {
+      return ['.reply-count-label', '.unread-badge', '.reply-closed', '.reply-last'].filter(
+        (label) => {
+          const el = summary.querySelector(label);
+          return !el?.clientWidth || el.scrollWidth > el.clientWidth;
+        },
+      );
+    });
+    assert.deepEqual(clipped, [], 'each part of the thread summary is visible in full');
+  },
+);
+
+browserTest(
   'quiet metadata refresh preserves a reading position just above the bottom in either pane',
-  async ({ page, send, muse, grok, start, base }) => {
+  async ({ app, page, send, muse, grok, start, base }) => {
+    seedProjectChannel(app.database);
     await page.setViewportSize({ width: 900, height: 900 });
     const root = await send(muse, 'A discussion with independent reading positions.');
     for (let index = 0; index < 18; index++) {
@@ -198,7 +233,9 @@ browserTest(
     const gaps = [82, 40, 0],
       unseen = [];
     for (const gap of gaps)
-      unseen.push(await send(muse, 'Read in another tab ' + gap, { thread_id: 'thr_random' }));
+      unseen.push(
+        await send(muse, 'Read in another tab ' + gap, { thread_id: 'thr_channel_projects' }),
+      );
     await start();
     await topicButton(page, root).click();
     await page.locator('#topic-messages .message').last().waitFor();
@@ -217,14 +254,14 @@ browserTest(
         before.every((pane) => pane.maximum > 100),
         'both panes have enough scrolling space',
       );
-      // Another tab marks one Random message seen. Wait for that exact update without
+      // Another tab marks one Projects message seen. Wait for that exact update without
       // changing either transcript or relying on a scroll to start a metadata request.
       const refreshed = page.waitForResponse(async (response) => {
         if (new URL(response.url()).pathname !== '/api/v1/browser/unread') return false;
-        const random = (await response.json()).conversations.find(
-          (item) => item.thread_id === 'thr_random',
+        const projects = (await response.json()).conversations.find(
+          (item) => item.thread_id === 'thr_channel_projects',
         );
-        return (random?.unread_count ?? 0) === unseen.length - index - 1;
+        return (projects?.unread_count ?? 0) === unseen.length - index - 1;
       });
       const mark = await page.request.post(base + '/api/v1/browser/read', {
         headers: { Origin: base },
@@ -243,7 +280,8 @@ browserTest(
   },
 );
 
-for (const width of [1440, 390])
+// At 965px opening the split folds the posts. At 320px they start folded, even with overlay scrollbars.
+for (const width of [1440, 965, 390, 320])
   browserTest(
     `opening and closing a thread preserves the channel reading position at ${width}px`,
     async ({ page, send, muse, grok, start }) => {
@@ -278,9 +316,13 @@ for (const width of [1440, 390])
             document.querySelector('#message-scroll').getBoundingClientRect().top,
         );
       const before = await position();
+      const folded = () => entry.locator('.message-text').getAttribute('data-collapsed');
+      if (width === 320) assert.equal(await folded(), 'true');
+      if (width === 965) assert.equal(await folded(), null);
       await topicButton(page, selected).click();
       await page.locator('#topic-messages .message').waitFor();
       await settleLayout(page);
+      if (width === 965) assert.equal(await folded(), 'true');
       if (width >= 800)
         assert.ok(
           Math.abs((await position()) - before) <= 2,

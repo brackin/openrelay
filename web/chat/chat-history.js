@@ -7,18 +7,19 @@
 /** @import { PageMode } from './paged-feed.js' */
 /** @import { Chat, ChatState, Feed } from './chat-state.js' */
 import { metadataIds } from '../messages/message-metadata.js';
-import { loadPages } from './paged-feed.js';
+import { readTranscript } from './chat-edits.js';
+import { applyNewerEdit, loadPages } from './paged-feed.js';
 import { $$, $ } from '../shared/dom.js';
 import { PAGE_SIZE, stillOpen, viewingChat } from './chat-state.js';
 import { absorbThread } from './chat-people.js';
 import { setHistoryStatus } from './chat-dom.js';
 import { updateTopicActions } from './chat-messages.js';
-import { isClosed, setClosedAt } from './thread-closing.js';
+import { isClosed, applyClosure } from './thread-closing.js';
 import { renderBranch, renderFeed, renderHeading, renderReplyCount } from './chat-transcript.js';
 
 /** @param {Chat} chat @param {PageMode} [mode] */
 export async function loadFeed(chat, mode = 'latest') {
-  const { state, api } = chat;
+  const { state } = chat;
   if (!viewingChat(state)) return true;
   const feed = state.feed,
     threadId = feed.threadId;
@@ -36,7 +37,8 @@ export async function loadFeed(chat, mode = 'latest') {
     valid,
     initial: () => setHistoryStatus('Loading messages…', true),
     request: (query) =>
-      api(
+      readTranscript(
+        chat,
         thread?.kind === 'direct'
           ? `/threads/${encodeURIComponent(threadId)}?${query}`
           : team
@@ -59,7 +61,7 @@ export async function loadFeed(chat, mode = 'latest') {
 }
 /** @param {Chat} chat @param {PageMode} [mode] */
 export async function loadBranch(chat, mode = 'latest') {
-  const { state, api } = chat;
+  const { state } = chat;
   const branch = state.branch;
   if (!state.me || !branch) return true;
   const valid = () => branch === state.branch,
@@ -69,26 +71,32 @@ export async function loadBranch(chat, mode = 'latest') {
     more: $('button#more-replies'),
     pageSize: PAGE_SIZE,
     valid,
-    request: (query) => api(`/topics/${encodeURIComponent(branch.root.id)}?${query}`),
+    request: (query) =>
+      readTranscript(chat, `/topics/${encodeURIComponent(branch.root.id)}?${query}`),
     accept: (result) => {
-      if (result.thread_id !== state.selected)
+      if (result.thread_id !== state.selected || result.root?.id !== branch.root.id)
         throw Object.assign(new Error('This thread is in another conversation.'), { status: 404 });
-      branch.root = result.closed_at
-        ? { ...result.root, closed_at: result.closed_at }
-        : result.root;
+      const root = result.root;
+      applyNewerEdit(root, branch.root);
+      applyClosure(root, result);
+      if ((branch.root.topic_revision ?? -1) > (root.topic_revision ?? -1))
+        applyClosure(root, branch.root);
+      branch.root = root;
       branch.thread_id = result.thread_id;
       branch.lastSeq = result.last_seq;
       return result;
     },
     finish: (mode, added) => {
-      if (mode !== 'latest' || added || closed !== isClosed(chat))
-        renderBranch(chat, { pin: mode === 'initial', added: mode === 'latest' && added });
-      if (mode === 'initial')
+      if (mode === 'initial') {
+        // Queue the thread mark before rendering can request the unread summary.
         chat.unread.openedTopic(
-          branch.root.id,
-          Number(branch.lastSeq || branch.latestSeq),
+          branch,
           () => valid() && viewingChat(state) && !$('#topic-panel').hidden,
         );
+        if (state.syncing) state.visibleDirty = true;
+      }
+      if (mode !== 'latest' || added || closed !== isClosed(chat))
+        renderBranch(chat, { pin: mode === 'initial', added: mode === 'latest' && added });
     },
   });
 }
@@ -117,14 +125,13 @@ function applyRootStatus(chat, feed, items) {
   for (const status of items) {
     const message = feed.items.get(status.id);
     if (message) {
-      Object.assign(message, status);
-      setClosedAt(message, status.closed_at);
+      if (applyClosure(message, status)) Object.assign(message, status);
       const entry = entries.get(status.id);
       if (entry) updateTopicActions(chat, entry, message);
     }
     if (state.branch?.root.id === status.id) {
       state.branch.replyCount = status.reply_count;
-      setClosedAt(state.branch.root, status.closed_at);
+      applyClosure(state.branch.root, status);
     }
   }
   if (closed !== isClosed(chat)) renderBranch(chat);

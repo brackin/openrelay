@@ -15,6 +15,7 @@ import {
   toolPage,
 } from '../operations';
 import {
+  one,
   decode,
   literal,
   many,
@@ -101,29 +102,42 @@ function createdPaging(after: string, descending: boolean): ThreadPaging {
     start: String(row),
   };
 }
-const activityFormat = /^activity:(0|[1-9][0-9]{0,18}):([1-9][0-9]{0,18})$/;
-// Activity sorting pages by a latest-sequence and row pair, so empty conversations also have deterministic pages.
-function activityPaging(url: URL, after: string, descending: boolean): ThreadPaging {
+const activityFormat =
+  /^activity:(0|[1-9][0-9]{0,18}):([1-9][0-9]{0,18})(?::(0|[1-9][0-9]{0,18}):(0|[1-9][0-9]{0,18}))?$/;
+function activityCursor(url: URL, after: string) {
   if (url.searchParams.getAll('after').length > 1)
     fail(400, 'invalid_cursor', 'Supply after once.');
-  const direction = descending ? 'DESC' : 'ASC';
-  return {
-    cursor:
-      "'activity:' || CAST(COALESCE(t.last_message_seq,0) AS TEXT) || ':' || CAST(t.rowid AS TEXT)",
-    ...activityBoundary(after, descending),
-    orderBy: `COALESCE(t.last_message_seq,0) ${direction}, t.rowid ${direction}`,
-    start: after,
-  };
-}
-/** The rows after an activity cursor: every row for '0'. */
-function activityBoundary(after: string, descending: boolean) {
-  if (after === '0') return { boundary: '1=1', values: [] };
-  const values = activityFormat.exec(after)?.slice(1);
-  if (values === undefined || values.some((value) => BigInt(value) > 9223372036854775807n))
+  const parts: (string | undefined)[] | undefined =
+    after === '0' ? [] : activityFormat.exec(after)?.slice(1);
+  if (!parts || parts.some((value) => value !== undefined && BigInt(value) > 9223372036854775807n))
     fail(400, 'invalid_cursor', 'Use the next_cursor returned for activity sorting.');
+  return parts;
+}
+// Activity sorting pages by a latest-sequence and row pair, so empty conversations also have deterministic pages.
+function activityPaging(
+  { url, after }: { url: URL; after: string },
+  descending: boolean,
+  snapshot: { seq: string; row: string },
+): ThreadPaging {
+  const parts = activityCursor(url, after);
+  const direction = descending ? 'DESC' : 'ASC';
+  const [, , seq = snapshot.seq, row = snapshot.row] = parts;
+  // The snapshot values are canonical unsigned decimal integers checked above.
+  // Only conversations with activity since the snapshot need an index lookup.
+  const latest =
+    seq === snapshot.seq
+      ? 'COALESCE(t.last_message_seq,0)'
+      : `CASE WHEN t.last_message_seq>${seq} THEN COALESCE((SELECT MAX(m.seq) FROM messages m WHERE m.thread_id=t.id AND m.seq<=${seq}),0) ELSE COALESCE(t.last_message_seq,0) END`;
   return {
-    boundary: `(COALESCE(t.last_message_seq,0),t.rowid) ${descending ? '<' : '>'} (CAST(? AS INTEGER),CAST(? AS INTEGER))`,
-    values,
+    cursor: `'activity:' || CAST(${latest} AS TEXT) || ':' || CAST(t.rowid AS TEXT) || ':${seq}:${row}'`,
+    boundary:
+      `t.rowid<=${row}` +
+      (parts.length
+        ? ` AND (${latest},t.rowid) ${descending ? '<' : '>'} (CAST(? AS INTEGER),CAST(? AS INTEGER))`
+        : ''),
+    values: parts.slice(0, 2).filter((value) => value !== undefined),
+    orderBy: `${latest} ${direction},t.rowid ${direction}`,
+    start: after,
   };
 }
 /** The conversation's latest message. Its content is a JSON column inside the row's JSON. */
@@ -155,7 +169,7 @@ const briefThread = CompactThread.extend({
 export const listThreads = operation({
   client: 'list_threads',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   query: z.object({
     sort: refuse(
       z.enum(['created', 'activity']),
@@ -166,7 +180,7 @@ export const listThreads = operation({
     // A row cursor for created sorting, an activity cursor for activity sorting; checked with the sort.
     after: z
       .string()
-      .meta({ pattern: '^(?:[0-9]+|activity:[0-9]+:[0-9]+)$', default: '0' })
+      .meta({ pattern: '^(?:[0-9]+|activity:[0-9]+:[0-9]+(?::[0-9]+:[0-9]+)?)$', default: '0' })
       .optional()
       .describe('Start at 0, then reuse next_cursor with the same sort and order.'),
     limit: limit(),
@@ -185,7 +199,7 @@ export const listThreads = operation({
     'Summaries never record message reads or ACKs.',
   responses: z.object({
     items: z.array(z.union([Thread, briefThread])),
-    next_cursor: z.string().regex(/^(?:[0-9]+|activity:[0-9]+:[0-9]+)$/),
+    next_cursor: z.string().regex(/^(?:[0-9]+|activity:[0-9]+:[0-9]+(?::[0-9]+:[0-9]+)?)$/),
     has_more: z.boolean(),
   }),
   run(
@@ -196,7 +210,15 @@ export const listThreads = operation({
     const descending = direction === 'desc';
     const paging =
       sort === 'activity'
-        ? activityPaging(url, after, descending)
+        ? activityPaging(
+            { url, after },
+            descending,
+            one(
+              env.DB,
+              shape({ seq: column, row: column }),
+              'SELECT CAST(COALESCE((SELECT MAX(seq) FROM messages),0) AS TEXT) seq, CAST(COALESCE(MAX(rowid),0) AS TEXT) row FROM threads',
+            ) ?? fail(503, 'unavailable', 'Conversation snapshot unavailable.'),
+          )
         : createdPaging(after, descending);
     // writeMessage maintains t.message_count in the send transaction. Migration 0041 repairs older totals.
     const results = many(

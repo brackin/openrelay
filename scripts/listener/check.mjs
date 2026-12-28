@@ -46,9 +46,12 @@ async function observe(ctx, native, probePath) {
     next,
     pending: answer.pending,
     dirty,
-    changed: dirty && Boolean(previous || next.membership_cursor !== '0'),
+    changed: Boolean(
+      previous?.unreported || (dirty && (previous || next.membership_cursor !== '0')),
+    ),
   };
 }
+/** @param {ListenerContext} ctx @param {RunnerRecipe} runner */
 function checkResident({ nativeEngine: engine, identity }, runner) {
   // Watch reloads settings on every check, but a resident peer keeps its original
   // credentials, workspace and model configuration until the listener restarts.
@@ -60,6 +63,19 @@ function checkResident({ nativeEngine: engine, identity }, runner) {
       !isDeepStrictEqual(engine.runner, runner))
   )
     throw Error('Listener profile or recipe changed. Restart the listener before receiving.');
+}
+/** @param {ListenerContext} ctx @param {CompletedCheck} state */
+async function recordCheck(ctx, state) {
+  state.success = !state.error;
+  if (state.error) {
+    const previous = await readJSON(ctx.paths.status).catch(() => null);
+    if (previous?.error !== state.error)
+      console.warn(
+        JSON.stringify({ code: 'managed_mailbox_stuck', principal_id: state.principal_id }),
+      );
+  }
+  if (state.model_started) await writeState(ctx.at('last-model.json'), state);
+  await writeState(ctx.paths.status, state);
 }
 /**
  * Observes and drains the mailbox under lock.json.
@@ -96,10 +112,14 @@ async function checkMailbox(ctx, runnerFile) {
     validateInputProtocol(runner);
     if (pending) await drain(ctx, runner, state);
     // Commit discovery only after successful processing; no pending-message cursor is persisted.
-    if (dirty) await writeState(probePath, next);
-    state.success = true;
-    if (state.model_started) await writeState(ctx.at('last-model.json'), state);
-    await writeState(ctx.paths.status, state);
+    if (dirty || changed)
+      await writeState(
+        probePath,
+        changed && (!state.model_started || state.acknowledged === 0)
+          ? { ...next, unreported: true }
+          : next,
+      );
+    await recordCheck(ctx, state);
     return state;
   } catch (error) {
     await writeState(ctx.paths.status, { ...initial, success: false, error: error.message });

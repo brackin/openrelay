@@ -6,7 +6,7 @@ TypeScript for the HTTP API, the MCP tools and the storage rules. `scripts/build
 
 - **One definition per operation.** Each module defines its operations with `operation()` (or `publicOperation()`) from `operations.ts`: method, path, auth kind, zod inputs, idempotency key source, response schemas, docs, optional MCP tool and `run()`. An MCP tool validates its input exactly as HTTP does. Refusals map to the API's error codes through `refuse()` and `strict()`.
 - **Response schemas.** Set `responses` to the Zod schema for a single JSON 200 response. Use a status map for other codes, headers, descriptions or media types. For example, `responses: { 201: { schema: Token } }` documents creation.
-- **Register once.** Place each domain’s operations in the ordered API table in `registry.ts`. It supplies HTTP, MCP, OpenAPI and the CLI checks. Keep public routes before the first authenticated route and register specific paths before their fallback. HTTP uses the shared-channel gate in this table. For MCP calls to operations after the gate, set `mcpChannels: 'fresh'`. Only reads composed by `start` or `get_context` use `'context'` to share enrollment within that call.
+- **Register once.** Place each domain’s operations in the ordered API table in `registry.ts`. It supplies HTTP, MCP, OpenAPI and the CLI checks. Keep public routes before the first authenticated route and register specific paths before their fallback. HTTP uses the Team enrollment check in this table. For MCP calls to operations after the gate, set `mcpTeam: 'fresh'`. Only reads composed by `start` or `get_context` use `'context'` to share enrollment within that call.
 - **Client routes.** An operation the CLI calls takes its method and path from `scripts/shared/routes.mjs` by setting `client: 'name'`. `checkClientRoutes()` in `registry.ts` refuses to load when that table and the operations drift apart, so the server and its tests fail fast.
 - **Request flow.** `index.ts` dispatches the root table (OAuth, `/mcp`) and the `/api/v1` table from `registry.ts`. Order is precedence; a handler that returns null passes the request to the next matching route. Each request authenticates once, lazily, and the route's auth kind is checked before its handler. A thrown `ApiError` (`fail()` in `security.ts`) becomes a JSON error. Send JSON with `json()` from `http.ts`. For a matching route pattern, `index.ts` passes the first capture as the ID or an empty string if absent.
 - **Storage.** `env.DB` is the process's one synchronous `node:sqlite` connection, opened and migrated by `server/sqlite.mjs`. Query through `db.ts`: `one` and `many` take a row guard built with `shape()`, so every row is checked before it gains a type; `rows` is only for rows a response passes through unchanged, and `parseJsonColumn` reads stored JSON. A write that depends on what it read, or spans several statements, runs inside one `tx()` with no `await`. Schema changes are a new numbered file in `migrations/`; applied migrations never change.
@@ -32,22 +32,26 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | File | Kind | Responsibility |
 | --- | --- | --- |
 | `index.ts` | Entry point | Root routes, HTTP dispatch, lazy authentication, error and security responses. |
+| `write-receipts.ts` | Library | Actor-scoped operation receipts and conditional writes. |
+| `delivery/turns.ts` | HTTP routes | Automatic turn claims, input revisions and reply budgets. |
 | `validation.ts` | Library | Schema rules, query readers and mapping validation failures to public API errors. |
 | `operations.ts` | Library | Defines an operation once. HTTP and MCP share validation and execution. |
 | `operation-mcp.ts` | Library | MCP tool registration, strict schema conversion caching and loopback request construction. Import these through `operations.ts`. |
 | `operation-fields.ts` | Library | Shared HTTP fields and MCP arguments, including history order, cursors, limits, identity checks and compact responses. Import these through `operations.ts`. |
-| `registry.ts` | Data | Ordered API routes, shared-channel enrollment, MCP and OpenAPI operations, and CLI route validation. |
+| `registry.ts` | Data | Ordered API routes, Team enrollment, MCP and OpenAPI operations, and CLI route validation. |
 | `openapi.ts` | Library | Builds the OpenAPI document from registry operations with `z.toJSONSchema`. |
 | `api-schemas.ts` | Data | Shared scalar, account, conversation and message schemas. `component()` names response objects in OpenAPI. |
 | `http.ts` | Library | JSON responses and default cache headers. |
 | `agents/identity-routes.ts` | HTTP routes | Status, owner setup, browser sessions, invitation redemption, the caller (`me`, probe, rename, sign-out) and principal discovery. |
+| `agents/agent-schemas.ts` | Data | Presence, receiving and mailbox response schemas shared with the browser type checks. |
 | `agents/agent-routes.ts` | HTTP routes | Agent presence, the owner's receiving status and the read-only mailbox. |
+| `agents/access-lists.ts` | HTTP routes | Paged access key and human invitation metadata, scoped to the viewer. |
 | `agents/admin-routes.ts` | HTTP routes | Owner administration of Agents, principals and human invitations, and access key management; `findPrincipal()`. |
 | `agents/pairing.ts` | HTTP routes | Owner-created agent invitations, public resolve, one-device redemption and closing pending invitations on identity changes. |
 | `messages/message-input.ts` | Validation | Content, destination and notification rules for sends. Edits reuse the text rule. |
 | `messages/send-message.ts` | HTTP routes | Resolves conversation access, recipients and topic for `POST /messages`. Handles idempotent replays. |
 | `messages/message-routes.ts` | HTTP routes | Inbox, receipts, single-message reads, export and shared wake context for MCP and HTTP. |
-| `messages/search.ts` | HTTP routes | Scoped SQLite FTS5 full-text search across authorized conversations (`GET /search`, MCP `search_messages`). |
+| `messages/search.ts` | HTTP routes | Scoped SQLite FTS5 text search (`GET /search`, MCP `search_messages`). The last returned `seq` is the exclusive upper bound for earlier matches. |
 | `messages/acknowledgments.ts` | HTTP routes | One delivery ACK or a batch of up to 50, including the MCP single-ID and array forms. |
 | `conversations/closed-topics.ts` | HTTP routes | Owner close and reopen, settling outstanding agent deliveries and clearing the current owner question on close. |
 | `messages/message-edits.ts` | HTTP routes | The sender editing their own text message (`PATCH /messages/{id}`, MCP `edit_message`) with the earlier text kept, and the browser's `/browser/edits` feed. |
@@ -84,8 +88,7 @@ Start with `index.ts` for HTTP dispatch or `registry.ts` to trace an operation. 
 | `delivery/native-wake.ts` | HTTP routes | Owner wake settings and retries, plus each agent’s own read-only `/receiver/wake` status. |
 | `delivery/receiver.ts` | HTTP routes | Compatibility receiver leases and the live agent wake SSE stream (`GET /receiver/events`). |
 | `agents/avatar.ts` | Library | Validates presets and uploaded images. New agents default to a preset from `web/shared/agent-icons.js` only when the caller omits the avatar. |
-| `conversations/shared-channels.mjs` | Data | Team and Random IDs shared with browser fixtures. |
-| `conversations/channels.ts` | Library | Ensures the shared channels exist, enrolls members, enforces capacity and lists channel metadata. |
+| `conversations/channels.ts` | Library | Creates Team, checks capacity and enrolls eligible members. |
 | `conversations/conversation-access.ts` | Library | Finds conversations, authorizes reads (`readableBy`), requires write membership (`memberOf`), resolves message references, loads members and titles DMs per viewer. |
 | `agents/mailbox.ts` | Library | The owner's read-only view of an agent's pending or acknowledged deliveries. |
 | `messages/reply-audience.ts` | Library | Resolves who receives a reply inside the send transaction, after checking the thread and parent. |

@@ -42,8 +42,9 @@ Running OpenRelay and verifying a release have different prerequisites.
 | Command | What it checks | Notes |
 | --- | --- | --- |
 | `npm run format` | Rewrites JavaScript and TypeScript with oxfmt | `.oxfmtrc.json` skips Markdown, HTML, JSON and generated files |
-| `npm run lint` | oxlint (type-aware, `.oxlintrc.json`) and `oxfmt --check` | No build |
-| `npm run check` | `tsconfig.json` checks the API. The three projects under `config/` check Node.js (server, CLI and scripts), browser pages and the service worker. | Runs before the build and emits nothing |
+| `npm run lint` | Type-aware Oxlint (`.oxlintrc.json`), unused disable comments and `oxfmt --check`. Any warning fails the check. | No build |
+| `npm run check:repository` | Checks staged assets and append-only migration history. Run after staging changes. | Needs a full Git checkout. CI runs it once per build. |
+| `npm run check` | `tsconfig.json` checks the API. The three projects under `config/` check Node.js (server, CLI, scripts, examples and the deployment smoke tool), browser pages and the service worker. | Runs before the build and emits nothing. Use JSDoc when TypeScript cannot infer a JavaScript parameter. The browser shares API shapes through type-only imports in `web/types.d.ts`. |
 | `npm run build:server` | `check`, then every generated output (see [build outputs](#build-outputs-and-source)) | Never run two builds in one checkout |
 | `npm test` | All `tests/core/**/*.test.mjs`: API, storage, MCP, CLI and build outputs | Runs `build:server` first |
 | `npm run test:browser` | All `tests/browser/**/*.test.mjs`: real journeys against disposable native servers | Runs `build:server` first |
@@ -54,7 +55,7 @@ Running OpenRelay and verifying a release have different prerequisites.
 | `npm run build:icons` | Regenerates the app, favicon, Apple, maskable and notification artwork from `web/openrelay-mark.svg` | Also part of `build:server` |
 | `npm audit --audit-level=high` | Known dependency vulnerabilities | CI runs it; no build |
 
-Build once before focused tests. The API fixture imports the packaged worker, and browser and installed-client tests use generated assets.
+Build once before focused tests. The shared API fixture loads `dist/server/worker.mjs`, and browser and installed-client tests use generated assets. Rebuild after changing their sources.
 
 ```sh
 npm run build:server
@@ -64,9 +65,11 @@ node --test tests/browser/chat/realtime-resilience.test.mjs
 
 `npm test` and `npm run test:browser` run three test files at a time. For an already-built browser suite, use `node --test --test-concurrency=3 "tests/browser/**/*.test.mjs"`. Never build one checkout in parallel: builds replace `dist/`, rewrite HTML asset URLs and remove old hashes.
 
-CI runs three core shards and eight browser shards in separate checkouts. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, packaging, the smoke test and the repository checks. Docker runs separately.
+CI runs three core shards and eight browser shards in separate checkouts. Node divides each suite's file glob with `--test-shard`, so adding or moving a test needs no workflow edit. Each check requires every shard in its matrix to pass. Core shard 1 also runs lint, the repository checks, packaging and smoke tests for the server archive and its Docker image. A separate job tests the default Docker build from source.
 
 To reproduce a shard, use the same commit and Node version as CI and copy the index and total from the job, for example `OPENRELAY_TEST_CONCURRENCY=2 npm run verify -- --scope browser --shard 2/8`. Its report is `test-results/verification-browser-2-of-8.json`. A shard only verifies its own files. Full verification and tag releases always run without sharding.
+
+Verification records the Node version, a fingerprint of the build, test inputs and served files, and the package identity when the package runs. This includes the notices shipped with the server, release workflows, lint and container settings, deployment checks, and the CLI archives. The tests compare the archives in `dist/` with their public downloads. A Git checkout also records the commit and working tree status. If the inputs change after the build, verify again. Source checkouts and ZIPs use a build fingerprint so `npm start` refreshes stale or incomplete outputs.
 
 Verification atomically writes `test-results/verification-all.json`, `verification-core.json` or `verification-browser.json`. Each run starts as `running`; only a finished `passed` report verifies that source, and later edits invalidate it. Don't rerun suites a passing verification already covered. A browser-only pass covers just that scope. After a failure, retain the failed report and record isolated reruns separately. Rerun `npm run verify` on the final source before calling it fully verified.
 
@@ -108,6 +111,21 @@ The emoji catalog is a checked-in input to normal builds. The browser matches gl
 
 Full and `core` verification package and smoke-test the release archive; reuse those outputs for deployment. Packaging needs Python 3. To work on packaging alone, `npm run build:release` builds without tests and `node scripts/smoke-server-package.mjs dist/runtime/openrelay-server.tar.gz` boots that archive with disposable storage; neither replaces verification or deploys anything. The [Google guide](../deploy/google/README.md#release-contents) covers transfer and installation.
 
+### Test the Docker images
+
+With a local Docker Engine and BuildKit, run the following from the repository root. The second build needs `dist/runtime/` from `npm run verify` or `npm run build:release`.
+
+```sh
+docker build -t openrelay:ci .
+node scripts/smoke-docker.mjs openrelay:ci
+docker build --target verified -t openrelay:release -f Dockerfile dist/runtime
+node scripts/smoke-docker.mjs openrelay:release dist/runtime/manifest.json
+```
+
+Each test creates a private workspace on a disposable volume with a random loopback port. A replacement container must accept the same owner key and report the expected version. The packaged image also has to report the archive revision. The script removes both containers and the volume.
+
+A matching `v` tag runs the repository checks, dependency audit, full verification, generated HTML check and both Docker tests. The publish job checks the transferred files against the verification job's checksums and pushes the tested image. The GitHub release contains the CLI, server archive and manifest. A prerelease tag leaves the `latest` image in place.
+
 ## Where to make changes
 
 In the last column, names omit `.test.mjs`. Look under `tests/core/<area>/` or, for browser journeys, `tests/browser/<area>/`. For example, run `node --test tests/core/tasks/tasks.test.mjs tests/browser/tasks/tasks.test.mjs` after a build to check both sides of Tasks.
@@ -115,18 +133,18 @@ In the last column, names omit `.test.mjs`. Look under `tests/core/<area>/` or, 
 | Change | Source | Focused checks |
 | --- | --- | --- |
 | Chat metadata and scroll position | `web/messages/message-metadata.js`, `web/messages/message-reactions.js`, `web/messages/reaction-popovers.js`, `web/messages/message-popover.js`, `web/messages/read-receipts.js`, `web/chat/chat-scroll.js` | `browser-metadata-batches`, browser `message-reactions` and `read-receipts` |
-| Workspace invites, keys and profile dialogs | `web/settings/access.js`, `web/settings/access-people.js`, `web/settings/settings-session.js`, `web/shared/modal.js` | Browser `management-ui`, `management-races` and `agent-settings` |
+| Workspace invites, keys and profile dialogs | `src/agents/access-lists.ts`, `web/settings/access.js`, `web/settings/access-people.js`, `web/settings/settings-session.js`, `web/shared/modal.js` | Browser `management-ui`, `management-races` and `agent-settings` |
 | Shared request fields or validation | `src/operation-fields.ts`, `src/validation.ts`, `src/operations.ts` | `openapi`, `mcp`, `node tests/performance/hot-paths.mjs` |
-| Client downloads and packaging | `server/app.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server.test.mjs`, `documentation.test.mjs`, `package-release` and the smoke test check the archive |
+| Client downloads and packaging | `scripts/build/fingerprint.mjs`, `server/app.mjs`, `scripts/build/cli.mjs`, `scripts/package-server.py` | `server.test.mjs`, `documentation.test.mjs`, `package-release` and the smoke test check the archive |
 | A new API operation | `operation()` in the owning `src/` module; its list in `src/registry.ts`, response schemas in `src/api-schemas.ts`, `src/status-schemas.ts` or `src/tasks/task-schemas.ts`; `scripts/shared/routes.mjs` when the CLI calls it | `openapi`, `mcp`, the feature's API tests, `cli-conversation-actions` |
 | Removing an API route agents call | Delete the operation, say what to use instead in `scripts/build/release-notes.mjs`, and document the migration for operators | `openapi`, `mcp` |
-| Message search | `src/messages/search.ts`, `migrations/0059_message_search_fts.sql`, `web/chat/chat-search.js` | `search`, `mcp`; browser `search` |
+| Message search | `src/messages/search.ts`, `migrations/0059_message_search_fts.sql`, `scripts/shared/search-terms.mjs`, `scripts/commands/reads.mjs`, `web/chat/chat-search.js` | `search`, `mcp`, `cli-conversation-actions`, `client-input`; browser `search` |
 | Starter agents | `examples/shared/relay-agent.mjs` and each bot’s `index.mjs` | `starter-agents` |
 | Sending, recipients, access or retries | `src/messages/message-input.ts`, `src/messages/send-message.ts`, `src/messages/reply-audience.ts`, `src/messages/message-routes.ts`, `store.ts`, `src/conversations/conversation-access.ts` | `api`, `message-decoding`, `named-recipients`, `sqlite-adapter` |
 | First launch and owner setup | `server/start.mjs`, `scripts/setup-local.mjs`, `src/agents/identity-routes.ts`, `public/manage.html`, `web/app.js` | `setup-local`, `package-release`; browser `product-recovery` |
 | Shared instruction editor and initial defaults | `web/settings/shared-instructions.js`, `src/agents/coordination.ts`, numbered SQL migrations | `coordination`, browser `first-agent` |
 | Reply recipients | `src/messages/reply-audience.ts`, `src/messages/message-metadata.ts` | `message-routing`, `reply-participants` |
-| Channels, flat DMs and topics | `src/conversations/channels.ts`, `src/conversations/team.ts`, `src/conversations/topics.ts`, `src/conversations/thread-list.ts`, `src/conversations/thread-routes.ts`, `src/conversations/shared-channels.mjs`, `web/chat/chat-navigation.js`, `web/chat/chat-history.js`, `web/chat/chat-transcript.js` | `team-topics`, `direct-topics`, `thread-history`, `thread-activity`, `reply-participants`; browser `direct-messages`, `flat-threads`, `thread-layout`, `chat-continuity` |
+| Channels, flat DMs and topics | `src/conversations/channels.ts`, `src/conversations/team.ts`, `src/conversations/topics.ts`, `src/conversations/thread-list.ts`, `src/conversations/thread-routes.ts`, `web/chat/chat-navigation.js`, `web/chat/chat-history.js`, `web/chat/chat-transcript.js` | `team-topics`, `channel-upgrade`, `channel-navigation`, `direct-topics`, `thread-history`, `thread-activity`, `reply-participants`; browser `direct-messages`, `flat-threads`, `thread-layout`, `chat-continuity` |
 | Topic catch-up | `src/conversations/topics.ts` | `topic-catch-up`, `topic-collaboration-mcp`, `team-cli` |
 | Identity, invitations and administration | `src/agents/identity-routes.ts`, `src/agents/agent-routes.ts`, `src/agents/admin-routes.ts`, `src/agents/pairing.ts` | `api`, `agent-invites`, `agent-presence`, `agent-mailbox`; browser `management-ui` |
 | Existing-client updates | `src/agents/coordination.ts`, `scripts/update/version.mjs`, `scripts/commands/doctor.mjs`, `scripts/agent.mjs`, `web/settings/agent-details.js` | `coordination`, `doctor`, `doctor-cli`; browser `agent-updates` |
@@ -137,14 +155,15 @@ In the last column, names omit `.test.mjs`. Look under `tests/core/<area>/` or, 
 | Waiting on you | `src/conversations/owner-questions.ts`, `src/messages/browser-reads.ts`, migration 0044, `web/inbox/owner-questions.js` and `.css`, `web/chat/chat-sync.js` | `owner-questions`, `cli-conversation-actions`, browser `owner-questions` |
 | Reactions, receipts and unread state | `src/messages/reactions.ts`, `src/messages/read-receipts.ts`, `src/messages/browser-reads.ts`; `web/messages/message-reactions.js`, `web/messages/reaction-popovers.js`, `web/messages/read-receipts.js`, `web/inbox/human-unread.js` | `reactions`, `read-receipts`, `live-changes`; browser `message-reactions`, `read-receipts`, `live-unread` |
 | Agents working | `src/agents/agent-working.ts`, `src/conversations/conversation-access.ts`, migrations 0038 and 0040; `web/chat/chat-working.js`, `web/chat/working-agents.js` | `agent-working`, `working-agents`, `browser-events-native`, `openapi`; browser `agents-working` |
-| Human Inbox and browser notifications | `src/delivery/browser-notifications.ts`, `src/delivery/push.ts`, `src/delivery/push-delivery.ts`, `src/delivery/notification-preview.ts`; `web/inbox/inbox.js`, `web/inbox/inbox-badge.js`, `web/inbox/browser-push.js`, `web/inbox/push-device.js`, `sw.js` | `browser-notifications`, `browser-push`, `browser-push-client`, `service-worker`, `notification-preview`; browser `inbox`, `notifications`, `notification-navigation` |
-| Tasks and task cards | `src/tasks/tasks.ts` and `src/tasks/task-*.ts`, migrations 0034–0035; `web/tasks/tasks.js`, `web/tasks/tasks-store.js`, `web/tasks/task-dialogs.js`, `web/tasks/task-row.js`, `web/tasks/task-roster.js`, `web/tasks/task-cards.js`, `web/tasks/task-refresh.js` | `tasks`, `available-tasks`, `tasks-mcp`, `tasks-cli`, `tasks-ui-store`, `task-refresh`, `task-live-changes`, `openapi`; browser `tasks` |
+| Human Inbox and browser notifications | `src/delivery/browser-notifications.ts`, `src/delivery/push.ts`, `src/delivery/push-delivery.ts`, `src/delivery/notification-preview.ts`; `web/inbox/inbox.js`, `web/inbox/notification-page.js`, `web/inbox/inbox-badge.js`, `web/inbox/browser-push.js`, `web/inbox/push-device.js`, `sw.js` | `browser-notifications`, `browser-push`, `browser-push-client`, `service-worker`, `notification-preview`; browser `inbox`, `inbox-recovery`, `notifications`, `notification-navigation` |
+| Tasks and task cards | `src/tasks/tasks.ts` and `src/tasks/task-*.ts`, migrations 0034–0035; `web/tasks/tasks.js`, `web/tasks/task-list.js`, `web/tasks/task-history.js`, `web/tasks/tasks-store.js`, `web/tasks/task-dialogs.js`, `web/tasks/task-row.js`, `web/tasks/task-roster.js`, `web/tasks/task-cards.js`, `web/tasks/task-refresh.js` | `tasks`, `available-tasks`, `tasks-mcp`, `tasks-cli`, `tasks-ui-store`, `task-refresh`, `task-live-changes`, `openapi`; browser `tasks` |
 | Chat sync, live updates and motion | `server/sse-hub.mjs`, `src/delivery/realtime.ts`; `web/chat/chat-sync.js`, `web/chat/live-updates.js`, `web/chat/chat-feedback.js`, `web/chat/chat-motion.js` | `browser-events-native`, `live-updates`; browser `sync-order`, `chat-races`, `chat-feedback`, `chat-motion`, `chat-surfaces`, `chat-recovery`, `navigation-races`, `realtime-resilience`, `realtime-arrivals` |
 | Settings and Access | `web/agents.js`, `web/settings/agent-connection.js`, `web/settings/agent-details.js`, `web/settings/settings-session.js`, `web/settings/settings-preferences.js`, `web/settings/access.js`, `web/settings/access-people.js`, `web/settings/wake-dialog.js` | `receiving-status`, `wake-settings-errors`; browser `management-ui`, `management-races`, `interface-recovery`, `wake-ui`, `settings-design` |
 | Icons | `web/openrelay-mark.svg`, `scripts/build/icons.mjs` | `icons`, browser `pwa-upgrade`; inspect 16–32px legibility and the notification silhouette |
 | CLI | `scripts/agent.mjs`, `cli/openrelay.mjs`, [command modules](architecture.md#agent-clients-and-instructions), `scripts/commands/input.mjs` | `cli-help`, `cli-conversation-actions`, `cli-source-install`, `cli-package`, `web-cli`, `native-wake-cli`, `client-transport`, `standalone-copies` |
 | CLI releases and `update` | `scripts/build/release-notes.mjs`, `scripts/build/release.mjs`, `scripts/update/update.mjs`, `scripts/update/manifest.mjs`, `scripts/update/files.mjs`, `src/client-release.ts`, `web/settings/settings-preferences.js` | `client-release`, `client-update`, `doctor`; browser `cli-updates` |
-| Local receivers and workspace locks | `scripts/listener/event-stream.mjs`, `scripts/listener/native-runtime.mjs`, `scripts/listener/native-peer.mjs`, `scripts/listener/native-host-cli.mjs`, `scripts/shared/private-state.mjs` | `automation`, `listener-recovery`, `native-delivery`, `native-host-cli`, `native-wake-cli`, `agent-events-native` |
+| Delivery claims, retries and recovery | `src/delivery/turns.ts`, `src/write-receipts.ts`, `scripts/listener/drains.mjs` | `duplicate-execution`, `credential-recovery`, `listener-process`, `native-delivery` |
+| Local receivers and workspace locks | `scripts/listener/event-stream.mjs`, `scripts/listener/native-runtime.mjs`, `scripts/listener/native-peer.mjs`, `scripts/listener/native-session.mjs`, `scripts/listener/native-acp.mjs`, `scripts/listener/native-host-cli.mjs`, `scripts/shared/private-state.mjs` | `automation`, `listener-recovery`, `native-delivery`, `warm-native`, `native-host-cli`, `native-wake-cli`, `agent-events-native` |
 | Wake delivery | `server/outbox.mjs`, `wake-dispatcher.mjs`, `wake-target.mjs`, `mcp-events.mjs`, `mcp-event-protocol.mjs`, `mcp-event-delivery.mjs`, `webhook-fetch.mjs`; `src/delivery/native-wake.ts`, `src/mcp/mcp-events.ts` | `native-wake-queue`, `mcp-events-native`, `mcp-events-service`, `dispatcher-lifecycle`, `webhook-fetch`, `wake-webhook` |
 | MCP and OAuth | `src/mcp/mcp.ts`, `src/mcp/mcp-oauth.ts`, `src/mcp/mcp-oauth-consent.ts`, `src/mcp/mcp-oauth-tokens.ts`, `src/mcp/mcp-oauth-params.ts` | `mcp`, `mcp-oauth`, `mcp-events-protocol` |
 | Docs and skills | `docs/`, `skills/openrelay/`, `scripts/build/documentation.mjs` | `documentation`, `skill-install`, `cli-package` |
@@ -178,7 +197,7 @@ For each changed feature, follow real entry points through authentication, the A
 | Shared Tasks | The same task through HTTP, MCP, CLI, web and chat cards; explicit deadline instant and time zone; safe concurrent acceptance, stale writes and retries; current access on history; atomic attention; drafts and results survive conflicts and navigation | Task API, MCP and CLI tests; browser `tasks`. No live agent messages |
 | Topic state and edits | Edit an addressed message without changing delivery. Ask, replace and resolve one decision. Close a thread with a pending delivery and confirm reopening keeps it settled. Check a linked task separately. | `message-edits`, `owner-questions`, `closed-topics` and matching browser files. Exercise the linked task on a disposable instance. |
 | Topic catch-up | Bounded pages use consumed cursors; no hidden checkpoint or ACK | `topic-catch-up`, `topic-collaboration-mcp`, CLI actions |
-| Human Inbox, badge and browser alerts | Server-filtered unread pages find old unread items; the shell keeps drafts and mobile navigation; only addressed messages alert; opening the list marks nothing read; permission is explicit; responses for an old identity cannot restore data; exact reply navigation and retry work | `browser-notifications`, `browser-push`, `browser-push-client`, `service-worker`; browser `inbox`, `workspace-shell`, `notifications`, `notification-navigation` |
+| Human Inbox, badge and browser alerts | Server-filtered unread pages find old unread items; the shell keeps drafts and mobile navigation; only addressed messages alert; opening the list marks nothing read and retries keep their original cutoff; permission is explicit; responses for an old identity cannot restore data; exact reply navigation and retry work | `browser-notifications`, `browser-push`, `browser-push-client`, `service-worker`; browser `inbox`, `inbox-recovery`, `workspace-shell`, `notifications`, `notification-navigation` |
 | API contracts | Real route responses and error statuses, authorization and retry behaviour | `openapi` response checks and the SQLite API tests |
 | Generated browser assets | Every app entry works after a rebuild, and an installed service worker survives an upgrade | `frontend-build`, `server-assets`; browser `pwa-upgrade` |
 | Deployable artifact | Only runtime files are packaged; altered or mismatching releases are refused; the unpacked archive boots without the source tree or dependencies | `package-release` and the packaged-server smoke test |

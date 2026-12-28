@@ -6,6 +6,7 @@
 /** @import { Chat } from './chat-state.js' */
 import { forgetIdentityDrafts } from './draft-store.js';
 import { unauthorized } from '../shared/api-client.js';
+import { exchangeKey, restoreAccount } from '../shared/browser-session.js';
 import { $, setPageTitle } from '../shared/dom.js';
 import { PANE_NAMES, identityState, paused } from './chat-state.js';
 import { absorbPeople, avatar } from './chat-people.js';
@@ -103,7 +104,9 @@ function showBootError(chat, message) {
 // The workspace for an identity, with its name and avatar.
 /** @param {Chat} chat @param {Person} me */
 function showWorkspace(chat, me) {
-  $('#account-name').textContent = me.name;
+  const accountName = $('#account-name');
+  accountName.textContent = me.name;
+  accountName.title = me.name;
   const accountAvatar = avatar(chat.state, me.name, me.id);
   accountAvatar.id = 'account-avatar';
   accountAvatar.classList.add('small');
@@ -127,21 +130,16 @@ function showChatLoading() {
 }
 // Enters the workspace as the signed-in identity, in the view and conversation a link named,
 // then syncs.
-/** @param {Chat} chat */
-async function enter(chat) {
+/** @param {Chat} chat @param {AbortSignal} signal @param {string} [expected] */
+async function enter(chat, signal, expected) {
   const { state, api } = chat;
   const before = state.epoch,
-    identity = api('/me');
+    identity = restoreAccount(api, signal, expected);
   // This cookie-authenticated check contains only counters. The first sync consumes it only
   // for a current human identity. The roster and message bodies still wait for both responses.
   const opening = paused() ? undefined : requestChanges(chat);
-  const { principal: me } = await identity;
-  if (before !== state.epoch) return;
-  // Only people can create browser sessions. Never run chat as an agent.
-  if (me.kind === 'agent') {
-    showBootError(chat, 'Sign in with a human account. Agents connect through the CLI or MCP.');
-    return;
-  }
+  const me = await identity;
+  if (before !== state.epoch || signal.aborted) return;
   const pending = state.pending;
   startIdentity(chat, me, pending?.thread || 'thr_team');
   state.taskId = pending?.taskId || null;
@@ -157,6 +155,9 @@ async function enter(chat) {
 /** @param {Chat} chat @param {string} [hash] */
 export async function boot(chat, hash = location.hash) {
   const { state } = chat;
+  state.signIn?.abort();
+  state.signIn = new AbortController();
+  const { signal } = state.signIn;
   const params = new URLSearchParams(hash.slice(1));
   if (['agent-invite', 'invite', 'wake-agent'].some((key) => params.has(key))) {
     location.replace('/manage.html' + hash);
@@ -171,20 +172,21 @@ export async function boot(chat, hash = location.hash) {
     replyFrom: params.get('replyFrom'),
   };
   const key = params.get('access_key') || params.get('key');
-  if (key) {
-    history.replaceState(null, '', location.pathname + location.search);
-    // Fence old identity requests before exchanging a same-page private link.
-    leave(chat);
-  }
-  const epoch = state.epoch;
+  if (key) history.replaceState(null, '', location.pathname + location.search);
+  // Even an empty key link rechecks the cookie. Remove the previous view, including
+  // hidden reply editors, before a fresh session can start loading.
+  if (key || state.me) leave(chat);
+  await openSession(chat, key, signal);
+}
+/** @param {Chat} chat @param {string | null} key @param {AbortSignal} signal */
+async function openSession(chat, key, signal) {
+  const epoch = chat.state.epoch;
+  const current = () => epoch === chat.state.epoch && !signal.aborted;
   try {
-    if (key) {
-      await chat.api('/session', { method: 'POST', data: { access_key: key } });
-      if (epoch !== state.epoch) return;
-    }
-    await enter(chat);
+    const expected = key ? await exchangeKey(chat.api, key, { signal }) : undefined;
+    if (current()) await enter(chat, signal, expected);
   } catch (error) {
-    if (epoch !== state.epoch) return;
+    if (!current()) return;
     // The sign-in page already checks whether this instance needs its first owner.
     if (!unauthorized(error)) showBootError(chat, error.message);
   }

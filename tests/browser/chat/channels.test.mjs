@@ -53,7 +53,7 @@ test('a full page of custom channels stays in the directory and Load more still 
   await page.click('#more-threads');
   assert.deepEqual(
     (await more).items.map((row) => row.id),
-    [dm.thread_id, 'thr_random', 'thr_team'],
+    [dm.thread_id, 'thr_team'],
   );
   await page.locator(`#dm-list [data-id="${dm.thread_id}"]`).waitFor();
   const refresh = listing();
@@ -152,13 +152,18 @@ test('a lost create response is safe to retry and new messages invalidate a dele
     { page, muse } = f;
   page.setDefaultTimeout(10000);
   await f.start();
-  let dropped = false;
+  const keys = [];
   await page.route('**/api/v1/channels', async (route) => {
-    if (dropped || route.request().method() !== 'POST') return route.continue();
-    dropped = true;
+    if (route.request().method() !== 'POST') return route.continue();
+    keys.push(route.request().headers()['idempotency-key']);
     const committed = await route.fetch();
-    assert.equal(committed.status(), 201);
-    await route.abort('failed');
+    if (keys.length === 1) {
+      assert.equal(committed.status(), 201);
+      return route.abort('failed');
+    }
+    assert.equal(committed.status(), 200);
+    if (keys.length === 2) return route.fulfill({ response: committed, json: {} });
+    return route.fulfill({ response: committed });
   });
   await page.click('#new-channel');
   await page.fill('#channel-name', 'Review');
@@ -166,7 +171,13 @@ test('a lost create response is safe to retry and new messages invalidate a dele
   await page.click('#channel-submit');
   await page.waitForSelector('#channel-error');
   await page.click('#channel-submit');
+  await waitForAppIdle(page);
+  assert.equal(await page.isVisible('#channel-error'), true);
+  assert.equal(await page.inputValue('#channel-name'), 'Review');
+  await page.click('#channel-submit');
   await open(page, 'Review');
+  assert.ok(keys[0]);
+  assert.deepEqual(keys, [keys[0], keys[0], keys[0]]);
   assert.equal(await page.locator('#custom-channels button').count(), 1);
   const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('thread');
   await page.click('#channel-options');
@@ -179,4 +190,27 @@ test('a lost create response is safe to retry and new messages invalidate a dele
   await page.click('#channel-cancel');
   await page.locator('#messages').getByText('An update during confirmation').waitFor();
   assert.equal(await page.innerText('#thread-title'), 'Review');
+});
+
+test('a stale channel dialog preserves the proposed name for explicit review', async (t) => {
+  const f = await nativeBrowserFixture(t);
+  const { page, base } = f;
+  page.setDefaultTimeout(8000);
+  await f.start();
+  const id = await create(page, 'Réseau');
+  await page.click('#channel-options');
+  await page.click('#channel-rename');
+  await page.fill('#channel-name', 'Draft name');
+  const second = await page.request.patch(base + '/api/v1/threads/' + id, {
+    headers: { Origin: base },
+    data: { title: 'Changed elsewhere' },
+  });
+  assert.equal(second.status(), 200);
+  await page.click('#channel-submit');
+  await page.locator('#channel-error').filter({ hasText: 'Changed elsewhere' }).waitFor();
+  assert.equal(await page.inputValue('#channel-name'), 'Draft name');
+  const metadata = await f.api('/threads/' + id + '?metadata_only=1', f.owner.access_key);
+  assert.equal(metadata.thread.title, 'Changed elsewhere');
+  await page.click('#channel-submit');
+  await open(page, 'Draft name');
 });

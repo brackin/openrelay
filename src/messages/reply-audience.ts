@@ -1,5 +1,5 @@
 // Resolve delivery inside the send transaction after the parent and thread pass access checks.
-import { isSharedChannel } from '../conversations/channels';
+import { TEAM_THREAD_ID } from '../conversations/channels';
 import { threadMembers } from '../conversations/conversation-access';
 import { isCustomChannel } from '../conversations/custom-channels';
 import { exists, maybe, num, one, shape, text } from '../db';
@@ -36,9 +36,9 @@ function activePeers({ env, p }: Sender, thread: Conversation) {
     fail(403, 'direct_observer', 'You can observe this conversation; create a group to join it.');
   if (!joined && members.length >= 32)
     fail(409, 'member_limit', 'This thread already has 32 participants.');
-  return members
-    .filter((member) => member.id !== p.id && member.active !== 0)
-    .map((member) => member.id);
+  const peers = members.filter((member) => member.id !== p.id);
+  const everyone = peers.filter((member) => member.active !== 0).map((member) => member.id);
+  return { everyone, inactive: peers.length - everyone.length };
 }
 
 // Older messages have no saved audience. Only treat a quiet legacy post
@@ -113,7 +113,7 @@ function selectAudience(sender: Sender, everyone: string[], request: Attention):
 export function recipientsIn(sender: Sender, thread: Conversation, request: Attention) {
   const { env } = sender;
   const { expected, replyTo } = request;
-  const everyone = activePeers(sender, thread);
+  const { everyone, inactive } = activePeers(sender, thread);
   // A DM always keeps the same peer, including on a legacy nested reply.
   const selection = selectAudience(
     sender,
@@ -123,8 +123,8 @@ export function recipientsIn(sender: Sender, thread: Conversation, request: Atte
   if (expected && !samePeople(selection.recipients, expected)) audienceChanged();
   if (
     !selection.recipients.length &&
-    (replyTo !== undefined || (!isSharedChannel(thread.id) && !isCustomChannel(env.DB, thread.id)))
+    (replyTo !== undefined || (thread.id !== TEAM_THREAD_ID && !isCustomChannel(env.DB, thread.id)))
   )
     fail(400, 'no_recipients', 'The thread has no other active participants.');
-  return selection;
+  return { ...selection, inactive_skipped: selection.audience === 'all' ? inactive : 0 };
 }

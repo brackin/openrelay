@@ -1,9 +1,11 @@
 // Synthetic in-process API timings. Run from the project root with Node 24.
+import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
 
 async function seed(total) {
   const { db, call, session } = await conversationFixture({ after() {} });
+  seedProjectChannel(db);
   const browser = { key: null, headers: { Cookie: await session() } };
   assert.equal((await call('/team?metadata_only=1', browser)).status, 200);
   // Six of each ten messages are in Team. Three are replies to the first.
@@ -12,7 +14,7 @@ async function seed(total) {
     WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<${total}),
       seed AS (SELECT i, CASE WHEN i%10 IN (2,5,6) THEN 'm'||(i-i%10+1) END AS root FROM numbers)
     INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash,reply_to,topic_root_id)
-      SELECT 'm'||i,CASE WHEN i%10 BETWEEN 1 AND 6 THEN 'thr_team' ELSE 'thr_random' END,
+      SELECT 'm'||i,CASE WHEN i%10 BETWEEN 1 AND 6 THEN 'thr_team' ELSE 'thr_channel_projects' END,
         p.id,'text','"example"',i,'fixture',root,root FROM seed JOIN principals p ON p.rowid=1+i%4;
     UPDATE threads SET message_count=(SELECT COUNT(*) FROM messages WHERE thread_id=threads.id),
       last_message_seq=(SELECT MAX(seq) FROM messages WHERE thread_id=threads.id);

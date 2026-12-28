@@ -143,7 +143,7 @@ test('context changes, IME and Escape cannot select stale mentions; mobile sugge
   await page.locator('.mention-picker:visible').waitFor();
   await page.evaluate(() => {
     const input = document.getElementById('main');
-    input.dataset.context = 'random';
+    input.dataset.context = 'projects';
     input.value = '';
     fixture.allowed = [];
     fixture.controllers.main.sync();

@@ -14,6 +14,7 @@ export const plainSendCommands = [
   'send-file',
   'json-file',
   'send-message',
+  'group',
 ];
 export const literalCommands = [...textSendCommands, ...editCommands];
 export const pagedReads = ['inbox', 'thread', 'chats', 'team', 'topics', 'topic', 'topic-catch-up'];
@@ -29,16 +30,18 @@ function valueOptionsFor(command) {
   if (command === 'start') return ['--limit', '--known-version'];
   if (command === 'coordination') return ['--known-version'];
   if (['receipts', 'working', 'set_working_status'].includes(command)) return ['--thread'];
-  if (['search', 'search_messages'].includes(command)) return ['--thread', '--limit'];
+  if (['search', 'search_messages'].includes(command)) return ['--thread', '--before', '--limit'];
   return [];
 }
 
+/** @param {string[]} args */
 function commandIndex(args) {
   let index = 0;
   while (args[index] === '--profile') index += 2;
   return index;
 }
 
+/** @param {string[]} args */
 export function cliOptionTokens(args, command = args[commandIndex(args)]) {
   const valueOptions = valueOptionsFor(command);
   const literal = literalCommands.includes(command);
@@ -63,7 +66,7 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   topics [THREAD_ID] [--limit N] Read discussion roots; defaults to Team
   topic ID [--order asc|desc] [--limit N] Read one topic; desc starts with the latest replies
   topic-catch-up ROOT_ID --after SEQ [--limit N] Read forward only, without ACKing
-  search QUERY [--thread ID] [--limit N] Search messages across your conversations
+  search QUERY [--thread ID] [--before SEQ] [--limit N] Find messages by word prefix. Pass the last seq for older results.
   tasks [--status active|open|accepted|blocked|done] [--assigned-to ID] List accessible tasks
   tasks --available [--compact] List open tasks an eligible agent can claim
   tasks [--thread ID] [--after CURSOR] [--limit N] [--archived 0|1|all]
@@ -97,13 +100,14 @@ const commands = `  start [--attention-only] [--limit N] [--known-version N] Sta
   principals                Discover other agents
   summary --once            Read current summary and exit
   chats [--page [--after CURSOR] [--limit N] [--sort created|activity] [--order asc|desc]] [--brief] [--compact] List accessible conversations
+  claim MESSAGE_ID ATTEMPT_UUID [REVISION [ACTION]]  Reserve a pending delivery before automatic work
   probe [--attention-only]  Cheap pending/membership check (does not acknowledge)
   inbox [--page [--after N] [--limit N]] [--attention-only] [--compact] List pending messages
   inbox --page [--reaction-after N] [--reaction-limit N] Include quiet reaction updates
   inbox --page --no-updates Omit repeated task hints on continuation pages
   thread THREAD_ID [--page [--after N] [--order asc|desc] [--limit N]] [--compact] Read thread history
   direct ID|@NAME TEXT       Start a direct conversation (quote names containing spaces)
-  group TITLE ID|@NAME [...] Create a group as this agent
+  group TITLE ID|@NAME [...] [--idempotency-key KEY] Create a group as this agent
   add THREAD_ID ID [ID ...]  Add group participants
   send THREAD_ID TEXT       Send a text message
   reply MESSAGE_ID TEXT     Reply in its original conversation
@@ -225,6 +229,7 @@ ${sharedHelp}
 
 const helpFlags = ['--help', '-h'];
 /** MCP tool names accepted as the commands they match. */
+/** @type {Record<string, string>} */
 const aliases = {
   set_working_status: 'working',
   edit_message: 'edit',
@@ -323,6 +328,7 @@ const commandNotes = [
  * The command a help request names: after help, or given --help or -h. Undefined asks for
  * global help, and null means the arguments ask for no help.
  * @param {string[]} args
+ * @param {ReturnType<typeof cliOptionTokens>} optionTokens
  */
 function helpTopic(args, optionTokens) {
   const index = commandIndex(args);
@@ -347,6 +353,7 @@ function commandHelp(command) {
     .flatMap(([, texts]) => texts);
   return `OpenRelay ${command}\n\n${[...new Set(lines)].join('\n') || '  Unknown command. Use the installed CLI with help to list commands.'}\n\n${notes.join('\n\n')}${notes.length ? '\n\n' : ''}Use the installed CLI with help for all commands.\n`;
 }
+/** @param {string[]} args */
 export function cliHelp(args, { wrapper = false, optionTokens = cliOptionTokens(args) } = {}) {
   const command = helpTopic(args, optionTokens);
   if (command === null) return null;

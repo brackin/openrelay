@@ -9,25 +9,30 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { documentationPages } from './documentation.mjs';
 
+/** @typedef {{filename: string, contents: Uint8Array, url: string}} Asset */
 const pages = ['index.html', 'manage.html', 'agents.html', 'mcp-connect.html'];
+/** @param {Uint8Array} contents */
 const digest = (contents) => createHash('sha256').update(contents).digest('hex').slice(0, 12);
-// Disposable browser fixtures copy web/ and public/, while dependencies stay in the repo.
+// Disposable browser fixtures copy the entry sources. npm dependencies stay in the repo.
 const nodeModules = fileURLToPath(new URL('../../node_modules', import.meta.url));
 
 // Icons keep their names, so their links carry a content version: a browser that cached an old
 // favicon (Chrome keeps one per address) fetches the new one as soon as it changes.
+/** @param {string} publicPath @param {Set<string>} present */
 async function iconVersions(publicPath, present) {
   const versions = new Map();
   for (const name of ['icon.svg', 'icon-180.png'])
     if (present.has(name)) versions.set('/' + name, digest(await readFile(join(publicPath, name))));
   return versions;
 }
+/** @param {string} html @param {Map<string,string>} versions */
 const versionIconLinks = (html, versions) =>
   html.replace(
     /(<link\b[^>]*\bhref=")(\/(?:icon\.svg|icon-180\.png))(?:\?v=[a-f0-9]+)?"/g,
     (link, start, path) => (versions.has(path) ? `${start}${path}?v=${versions.get(path)}"` : link),
   );
 
+/** @param {string} root @param {string} source */
 async function compileAsset(root, source) {
   const script = source.endsWith('.js');
   // Stylesheet entries use ordinary @imports. Preserve the cascade, CSS fallbacks
@@ -60,6 +65,7 @@ async function compileAsset(root, source) {
   return result.outputFiles[0].contents;
 }
 
+/** @param {string} generated @param {Asset[]} outputs */
 async function writeAssets(generated, outputs) {
   await mkdir(generated, { recursive: true });
   const expected = new Set(outputs.map((output) => output.filename));
@@ -80,6 +86,7 @@ async function writeAssets(generated, outputs) {
   }
 }
 
+/** @param {string} html @param {(source:string)=>Promise<string>} asset */
 async function linkAssets(html, asset) {
   const references = [...html.matchAll(/<(?:script|link)\b[^>]*>/g)].filter(
     ([tag]) =>
@@ -106,10 +113,14 @@ async function linkAssets(html, asset) {
 export async function buildFrontend(root = process.cwd()) {
   const publicPath = join(root, 'public'),
     generated = join(publicPath, 'assets');
-  const outputs = new Map(),
-    documents = new Map();
+  /** @type {Map<string,Asset>} */
+  const outputs = new Map();
+  /** @type {Map<string,string>} */
+  const documents = new Map();
+  /** @param {string} source */
   async function asset(source) {
-    if (outputs.has(source)) return outputs.get(source).url;
+    const cached = outputs.get(source);
+    if (cached) return cached.url;
     if (!/^\/[a-z0-9-]+\.(?:js|css)$/.test(source))
       throw new Error('Unexpected frontend source: ' + source);
     const contents = await compileAsset(root, source);

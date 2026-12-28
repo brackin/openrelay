@@ -74,6 +74,7 @@ function showSignedOut(message = '') {
   state.agents = [];
   state.statusLoaded = false;
   state.observedAt = 0;
+  showCapacity([]);
   access.reset();
   details.reset();
   connection.reset();
@@ -99,11 +100,16 @@ function handleError(error, scope = 'action') {
 /** @param {Agent} agent */
 function agentRow(agent) {
   const { label, help } = agentStatus(agent);
-  const row = button('', 'agent-name-button', () => details.openAgent(agent), {
-    'data-agent-id': agent.id,
-    'data-agent-action': 'details',
-    'aria-haspopup': 'dialog',
-  });
+  const row = button(
+    '',
+    {
+      class: 'agent-name-button',
+      'data-agent-id': agent.id,
+      'data-agent-action': 'details',
+      'aria-haspopup': 'dialog',
+    },
+    () => details.openAgent(agent),
+  );
   const subtitle = el(
     'span',
     'agent-activity',
@@ -165,12 +171,21 @@ function markReceivingUnavailable() {
   }));
   wakeDialog.unavailable();
 }
+/** @param {string[]} [channels] */
+function showCapacity(channels = []) {
+  const warning = $('#channel-capacity');
+  warning.hidden = !channels.length;
+  warning.textContent = warning.hidden
+    ? ''
+    : `At the 32-member limit for ${channels.join(', ')}. Connecting a new agent can stop new posts there. You can still use direct messages or a custom channel.`;
+}
 /** @param {() => boolean} current */
 async function refreshAgents(current) {
   try {
     const snapshot = await readReceiving();
     if (!current() || !snapshot) return false;
     state.agents = snapshot.items;
+    showCapacity(snapshot.full_channels);
     state.observedAt = snapshot.observedAt || Date.now();
     state.statusLoaded = true;
     if (paused() && settingsView() === 'receiving') {
@@ -216,6 +231,7 @@ let refreshTimer = 0,
   retryDelay = 0,
   resumePending = false;
 const paused = () => document.hidden || !navigator.onLine;
+/** @param {boolean} force */
 function canRefresh(force) {
   return state.me && !state.mutationBusy && (force || (!state.refreshRequest && !paused()));
 }
@@ -265,14 +281,21 @@ function settingsView() {
     return /** @type {'access' | 'receiving'} */ (location.hash.slice(1));
   return isOwner() && location.hash !== '#instructions' ? 'agents' : 'instructions';
 }
-function renderSettingsView() {
+function renderSettingsView(navigate = false) {
   const view = settingsView(),
-    [, tab] = views[view];
+    [panelId, tab] = views[view],
+    panel = $('#' + panelId),
+    entering = navigate && panel.hidden;
   for (const [name, [section]] of Object.entries(views)) $('#' + section).hidden = name !== view;
   $('#agents-tab').hidden = !isOwner();
   for (const id of ['agents-tab', 'instructions-tab', 'access-tab']) {
     if (id === tab) $('#' + id).setAttribute('aria-current', 'page');
     else $('#' + id).removeAttribute('aria-current');
+  }
+  // Only a section change moves the reader. A link to an agent’s keys can then focus that row.
+  if (entering) {
+    window.scrollTo(0, 0);
+    panel.focus({ preventScroll: true });
   }
   if (state.me) access.show(view);
 }
@@ -290,7 +313,7 @@ function firstAgent() {
   return state.agents.length === 1 ? state.agents[0] : undefined;
 }
 async function routeSettings() {
-  renderSettingsView();
+  renderSettingsView(true);
   if (!state.me) return;
   const id = new URLSearchParams(location.hash.slice(1)).get('agent');
   if ($('dialog#agent-dialog').open && settingsView() !== 'agents')
@@ -343,12 +366,10 @@ async function boot() {
     state.epoch++;
     state.refreshRequest = null;
     state.mutationBusy = false;
-    shared.start();
     $('#loading').hidden = true;
     $('#load-error').hidden = true;
     $('#workspace').hidden = false;
     renderSettingsView();
-    $('#owner-actions').hidden = !isOwner();
     await reload();
     if (!state.me) return;
     if (shared.editing && !location.hash) location.hash = 'instructions';

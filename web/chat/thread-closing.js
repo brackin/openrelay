@@ -7,10 +7,22 @@ import { $ } from '../shared/dom.js';
 
 /** Whether the open thread is closed. @param {Chat} chat */
 export const isClosed = ({ state }) => Boolean(state.branch?.root.closed_at);
-/** A message carries closed_at only while its thread is closed. @param {{ closed_at?: string }} message @param {string | null | undefined} closedAt */
-export function setClosedAt(message, closedAt) {
-  if (closedAt) message.closed_at = closedAt;
+/** Apply the timestamp and the owner's write precondition as one snapshot.
+ * @param {{closed_at?:string,topic_revision?:number}} message
+ * @param {{closed_at?:string|null,topic_revision?:number}} snapshot */
+export function applyClosure(message, snapshot) {
+  if ((snapshot.topic_revision ?? -1) < (message.topic_revision ?? -1)) return false;
+  if (snapshot.topic_revision !== undefined) message.topic_revision = snapshot.topic_revision;
+  if (snapshot.closed_at) message.closed_at = snapshot.closed_at;
   else delete message.closed_at;
+  return true;
+}
+
+/** Buttons are shared by every topic, but a pending change belongs to just one of them.
+ * @param {Chat} chat */
+function updateButtons({ state }) {
+  const busy = !!state.branch && state.closingTopics.has(state.branch.root.id);
+  $('button#topic-finish').disabled = $('button#topic-reopen').disabled = busy;
 }
 
 /**
@@ -23,6 +35,7 @@ export function renderThreadClosing(chat, writable) {
     owner = state.me?.kind === 'owner',
     loaded = Boolean(state.branch?.loaded),
     closed = isClosed(chat);
+  updateButtons(chat);
   $('#topic-finish').hidden = !owner || !loaded || closed;
   $('#topic-closed-chip').hidden = !closed;
   $('#topic-closed-note').hidden = !closed;
@@ -30,37 +43,84 @@ export function renderThreadClosing(chat, writable) {
   return writable && !closed;
 }
 
-/** Records the thread's new state everywhere it shows: the panel and the root's row. @param {Chat} chat @param {string} rootId @param {string | null} closedAt */
-function remember(chat, rootId, closedAt) {
+/** Records the thread's new state everywhere it shows: the panel and the root's row. @param {Chat} chat @param {string} rootId @param {{closed_at?:string|null,topic_revision?:number}} snapshot */
+function remember(chat, rootId, snapshot) {
   const { state } = chat;
   for (const message of [state.branch?.root, state.feed.items.get(rootId)]) {
-    if (message?.id === rootId) setClosedAt(message, closedAt);
+    if (message?.id === rootId) applyClosure(message, snapshot);
   }
   chat.actions.renderThreadState(rootId);
 }
 
+/**
+ * @param {Chat} chat
+ * @param {{closed_at?:string|null,topic_revision?:number}} result
+ * @param {{rootId:string,button: HTMLButtonElement,closed:boolean}} change
+ */
+function showClosure(chat, result, { rootId, button, closed }) {
+  // Focus follows only while the reader is still at the button of this thread.
+  const focused = document.activeElement,
+    waiting = focused === button || focused === document.body;
+  remember(chat, rootId, result);
+  if (waiting && chat.state.branch?.root.id === rootId)
+    $(closed ? '#topic-reopen' : '#topic-message').focus({ preventScroll: true });
+}
+
+/** @param {Chat} chat @param {string} rootId @param {import('../shared/api-client.js').ApiError} error */
+async function reportClosureError(chat, rootId, error) {
+  const { epoch, branch } = chat.state;
+  if (error.code === 'version_conflict' && branch?.root.id === rootId) {
+    try {
+      await chat.actions.refreshThreadState();
+    } catch (reason) {
+      error = reason;
+    }
+  }
+  if (chat.state.epoch === epoch) chat.actions.handleError(error);
+}
+
 /** @param {Chat} chat @param {boolean} closed */
 async function setClosed(chat, closed) {
-  const rootId = chat.state.branch?.root.id;
-  if (!rootId) return;
-  const button = /** @type {HTMLButtonElement} */ ($(closed ? '#topic-finish' : '#topic-reopen'));
-  button.disabled = true;
+  const { state } = chat;
+  const { closingTopics, branch } = state;
+  if (!branch || closingTopics.has(branch.root.id)) return;
+  const rootId = branch.root.id;
+  const button = closed ? $('button#topic-finish') : $('button#topic-reopen');
+  closingTopics.add(rootId);
+  updateButtons(chat);
+  let result;
   try {
-    const result = await chat.api(`/topics/${encodeURIComponent(rootId)}/closed`, {
+    result = await chat.api(`/topics/${encodeURIComponent(rootId)}/closed`, {
       method: 'PUT',
+      expected: branch.root.topic_revision,
       data: { closed },
     });
-    // Focus follows only while the reader is still at the button of this thread.
-    const focused = document.activeElement,
-      waiting = focused === button || focused === document.body;
-    remember(chat, rootId, result.closed_at);
-    if (waiting && chat.state.branch?.root.id === rootId)
-      $(closed ? '#topic-reopen' : '#topic-message').focus({ preventScroll: true });
+    if (!matchesClosure(result, rootId, closed))
+      throw new Error(
+        'Couldn’t confirm the thread change. Refresh the thread before trying again.',
+      );
   } catch (error) {
-    chat.actions.handleError(error);
+    if (state.closingTopics === closingTopics) await reportClosureError(chat, rootId, error);
+    return;
   } finally {
-    button.disabled = false;
+    closingTopics.delete(rootId);
+    if (state.closingTopics === closingTopics) updateButtons(chat);
   }
+  if (state.closingTopics === closingTopics) showClosure(chat, result, { rootId, button, closed });
+}
+
+/** @param {{topic_root_id:string, topic_revision:number, closed:boolean, closed_at:string|null}} result
+ * @param {string} rootId @param {boolean} closed */
+function matchesClosure(result, rootId, closed) {
+  return (
+    result.topic_root_id === rootId &&
+    result.closed === closed &&
+    Number.isSafeInteger(result.topic_revision) &&
+    result.topic_revision >= 0 &&
+    (closed
+      ? typeof result.closed_at === 'string' && !!result.closed_at
+      : result.closed_at === null)
+  );
 }
 
 /** @param {Chat} chat */

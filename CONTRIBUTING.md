@@ -15,7 +15,9 @@ For example, when working on task drafts, run `node --test tests/core/tasks/task
 
 ## Before opening a pull request
 
-The [test guide](docs/local-testing.md#checks) lists the prerequisites and individual suites. Run commands from the project root, one build at a time.
+Use a Git checkout with Node.js 24, npm, Git, Python 3 and `tar` on your path. After `npm ci`, install Chromium once with `npx playwright install --no-shell chromium`. The [test guide](docs/local-testing.md#checks) covers Linux dependencies and individual suites.
+
+Run commands from the project root, one build at a time. `npm run lint` checks formatting and runs type-aware Oxlint. Every warning fails, including unused disable comments. The type checker also rejects unused local declarations and parameters.
 
 ```sh
 npm run format
@@ -28,10 +30,13 @@ Verification includes lint, type checks, the build, core and browser tests, pack
 
 - Explain the user-visible change, how to reproduce it and what you tested. For a performance change, include a [repeatable comparison](tests/performance/README.md).
 - Edit the [source for generated files](docs/local-testing.md#build-outputs-and-source). Include regenerated tracked files. Leave ignored outputs alone.
+- Stage new migrations with a four-digit number higher than every previous migration. Never change, rename or remove an applied migration. Run `npm run check:repository` in a full Git checkout to check the index and the history of the branch. If you have a shallow clone, fetch the history with `git fetch --unshallow`.
 - Review every staged file. Keep secrets, invitations, profiles, database files, message exports, private URLs and live screenshots out of the repository. Anyone can download published browser assets.
 
 ## Distribution
 
 Keep `LICENSE` and `NOTICE` in source and client archives. Preserve the Inter and Unicode license files. After a dependency change, check `THIRD_PARTY_NOTICES.txt` against the server bundle, including code bundled inside SDKs. Confirm permissions for third-party assets, including the avatar presets, before redistribution.
+
+For changes to Docker or release packaging, [test the two Docker images](docs/local-testing.md#test-the-docker-images) when Docker is available. CI checks both on a Linux runner.
 
 A contribution doesn't publish a release or change a running workspace. The owner manages repository visibility, branch protection and required checks separately.

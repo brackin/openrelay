@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { instanceApi, requestJSON } from '../../../scripts/shared/transport.mjs';
 import { route } from '../../../scripts/shared/routes.mjs';
+import { openSession } from '../../../scripts/commands/session.mjs';
+import { tempDirectory } from '../../helpers/temp-directory.mjs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 const json = (value, status = 200, headers = {}) =>
   new Response(JSON.stringify(value), { status, headers });
 const url = 'https://example.invalid/api/v1/messages';
@@ -29,7 +33,14 @@ function harness(replies) {
   };
 }
 
-test('uncertain sends retry identical serialized content and one generated key', async () => {
+test('uncertain sends retry identical serialized content and one generated key', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => {});
+  t.after(() =>
+    assert.deepEqual(
+      warnings.mock.calls.map((c) => JSON.parse(c.arguments[0]).code),
+      ['request_recovered'],
+    ),
+  );
   const h = harness([
     new Error('private-provider-details'),
     new Response('<html>unavailable</html>', { status: 502 }),
@@ -303,4 +314,71 @@ test('instanceApi always sends the route method and the identity key', async () 
       headers: { 'X-Fence': '1' },
     },
   ]);
+});
+
+test('session requests keep identity and lease fences, and scope keys to the intended write', async (t) => {
+  const profile = join(await tempDirectory(t, 'relay-header-'), 'config.json');
+  await writeFile(
+    profile,
+    JSON.stringify({
+      url: 'https://fixture.example.test',
+      token: 'fixture-key',
+      principal_id: 'agt_fixture',
+    }),
+    { mode: 0o600 },
+  );
+  const original = process.env;
+  t.after(() => {
+    process.env = original;
+  });
+  process.env = {
+    OPENRELAY_CONFIG: profile,
+    OPENRELAY_TURN: 'turn',
+    OPENRELAY_RECEIVER: 'lease',
+    OPENRELAY_EXPECTED_VERSION: '0',
+    OPENRELAY_OPERATION_ID: 'job',
+    OPENRELAY_IDEMPOTENCY_KEY: 'user-key',
+  };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(new Headers(init.headers));
+    return json({});
+  });
+  const { request } = await openSession('me', [], 'client.mjs');
+  await request(route('read_me'));
+  await request(route('update_me'), { body: { name: 'Fixture' } });
+  await request(route('send_message'), { send: true, key: 'explicit', body: { content: 'hi' } });
+  for (const headers of requests) {
+    assert.equal(headers.get('X-OpenRelay-Expected-Principal'), 'agt_fixture');
+    assert.equal(headers.get('X-OpenRelay-Receiver'), 'lease');
+    assert.equal(headers.get('X-OpenRelay-Turn'), 'turn');
+  }
+  assert.equal(requests[0].get('If-Match'), null);
+  assert.equal(requests[0].get('Idempotency-Key'), null);
+  assert.equal(requests[1].get('If-Match'), '0');
+  assert.equal(requests[1].get('Idempotency-Key'), 'user-key');
+  assert.equal(requests[2].get('Idempotency-Key'), 'explicit');
+  delete process.env.OPENRELAY_IDEMPOTENCY_KEY;
+  const keyFor = async (name) => {
+    await request(route('update_me'), { body: { name } });
+    return requests.at(-1).get('Idempotency-Key');
+  };
+  const jobKey = await keyFor('first');
+  assert.match(jobKey, /^[0-9a-f]{64}$/);
+  assert.equal(
+    await keyFor('second'),
+    jobKey,
+    'a reused job with changed content must conflict on the server',
+  );
+  delete process.env.OPENRELAY_OPERATION_ID;
+  assert.notEqual(
+    await keyFor('first'),
+    await keyFor('second'),
+    'one turn can make distinct writes',
+  );
+  process.env.OPENRELAY_TOKEN = 'another-key';
+  const override = await openSession('me', [], 'client.mjs');
+  await override.request(route('read_me'));
+  assert.equal(requests.at(-1).get('X-OpenRelay-Expected-Principal'), null);
+  assert.equal(requests.at(-1).get('Authorization'), 'Bearer another-key');
 });

@@ -2,13 +2,21 @@
 // Human Inbox: messages addressed to the signed-in human, with Unread/All filters, bounded
 // paging, Mark all read and opening the exact message in chat.
 import { getChatMotion } from '../chat/chat-motion.js';
-import { button, reconcileChildren } from '../shared/dom.js';
+import { $, $$, button, reconcileChildren, setText } from '../shared/dom.js';
 import { messageTime } from '../shared/time.js';
 import { dayDividers } from '../chat/chat-dom.js';
-import { appendPage } from '../chat/paged-feed.js';
+import { addEarlier, markNotifications, readNotifications } from './notification-page.js';
 import { signedOut } from '../shared/api-client.js';
 import { showBadgeCount } from './inbox-badge.js';
 
+/**
+ * @import { Person, NotificationItem } from '../types.js'
+ * @import { Api, ApiError } from '../shared/api-client.js'
+ * @import { NotificationPage } from './notification-page.js'
+ * @typedef {{ container:HTMLElement, api:Api, avatar:(name:string, id:string)=>HTMLElement,
+ *   onMenu:()=>void, badge: ReturnType<typeof import('./inbox-badge.js').createInboxBadge>, onOpen:(item:NotificationItem)=>Promise<unknown>,
+ *   onRead:()=>Promise<void> }} InboxOptions
+ */
 const LIMIT = 100;
 // What each filter says when it has no messages, and when it shows only the latest LIMIT.
 const FILTERS = {
@@ -25,6 +33,7 @@ const FILTERS = {
 };
 // Where an item was sent: the conversation, or "Direct message" for a DM named after its sender,
 // marked as a reply in a channel thread.
+/** @param {NotificationItem} item */
 function contextLabel(item) {
   const context =
     item.conversation.kind === 'direct' && item.conversation.title === item.sender.name
@@ -32,21 +41,19 @@ function contextLabel(item) {
       : item.conversation.title;
   return context + (item.topic_root_id && item.conversation.kind !== 'direct' ? ' · Reply' : '');
 }
-// Shows an item in its row: sender, avatar, context, time, preview and unread state.
-function paintRow(row, item, avatar) {
-  const face = row.querySelector('.inbox-avatar');
+/** @param {HTMLButtonElement} row @param {NotificationItem} item */
+function paintRow(row, item) {
   row.classList.toggle('is-unread', !item.read_at);
-  const icon = avatar(item.sender.name, item.sender.id);
-  if (!face.firstElementChild?.isEqualNode(icon)) face.replaceChildren(icon);
-  row.querySelector('strong').textContent = item.sender.name;
-  row.querySelector('.inbox-context').textContent = contextLabel(item);
-  const time = row.querySelector('time');
-  time.textContent = messageTime(item.created_at);
-  time.dateTime = item.created_at;
-  time.title = new Date(item.created_at).toLocaleString();
-  const preview = row.querySelector('.inbox-preview');
-  if (preview.textContent !== item.preview) preview.textContent = item.preview;
-  row.querySelector('.inbox-unread-dot').hidden = Boolean(item.read_at);
+  setText($('strong', row), item.sender.name);
+  setText($('.inbox-context', row), contextLabel(item));
+  const time = $('time', row);
+  setText(time, messageTime(item.created_at));
+  if (time.dateTime !== item.created_at) {
+    time.dateTime = item.created_at;
+    time.title = new Date(item.created_at).toLocaleString();
+  }
+  setText($('.inbox-preview', row), item.preview);
+  $('.inbox-unread-dot', row).hidden = Boolean(item.read_at);
   return row;
 }
 
@@ -57,58 +64,66 @@ export class Inbox {
   identity = null;
   /** @type {Promise<boolean>|null} */
   loading = null;
-  /** @type {any[]|null} Null until the first page arrives. */
-  items = null;
-  /** @type {string|null} */
-  cursor = null;
+  /** @type {NotificationPage|null} The snapshot shown to the reader. */
+  page = null;
+  /** @type {keyof typeof FILTERS} */
   filter = 'unread';
   queued = false;
-  count = 0;
-  latest = '0';
   marking = false;
-  loadError = '';
-  markError = '';
+  /** @type {'latest'|'earlier'|null} */
+  failedPage = null;
+  /** @type {string|null} Only the original cutoff can be used by Retry. */
+  retryThrough = null;
 
+  /** @param {InboxOptions} options */
   constructor(options) {
     this.options = options;
     const { container } = options;
     this.container = container;
-    this.find = (selector) => container.querySelector(selector);
+    /** @template {string} S @param {S} selector */
+    this.find = (selector) => $(selector, container);
     this.list = this.find('.inbox-list');
     this.title = this.find('h1');
-    this.filters = [...container.querySelectorAll('[data-inbox-filter]')];
+    this.filters = [...$$('button[data-inbox-filter]', container)];
     this.find('#inbox-open-nav').addEventListener('click', options.onMenu);
-    this.find('.inbox-mark').addEventListener('click', () => void this.markAll());
-    this.find('.inbox-more').addEventListener('click', () => void this.refresh(true));
+    this.find('button.inbox-mark').addEventListener(
+      'click',
+      () => void this.markAll(this.page?.latest_seq),
+    );
+    this.find('button.inbox-more').addEventListener('click', () => void this.refresh(true));
     this.find('.inbox-retry').addEventListener('click', () => {
-      if (this.markError) void this.markAll();
-      else void this.refresh();
+      if (this.retryThrough) void this.markAll(this.retryThrough);
+      else void this.refresh(this.failedPage === 'earlier');
     });
     for (const tab of this.filters)
       tab.addEventListener('click', () => {
-        if (this.filter === tab.dataset.inboxFilter) return;
-        this.filter = tab.dataset.inboxFilter;
+        const next = tab.dataset.inboxFilter;
+        if ((next !== 'unread' && next !== 'all') || next === this.filter) return;
+        this.filter = next;
         this.clearPage();
         void this.refresh();
       });
   }
 
+  /** @param {Person|null} principal */
   setIdentity(principal) {
     const next = principal && principal.kind !== 'agent' ? principal : null;
     if (next?.id === this.identity?.id) return;
     this.identity = next && { id: next.id };
     this.filter = 'unread';
-    this.count = 0;
-    this.latest = '0';
     this.marking = false;
-    this.options.onCount(0);
     this.clearPage();
   }
 
+  /** @param {boolean} visible */
   setVisible(visible) {
     const opening = this.container.hidden && visible;
     this.container.hidden = !visible;
-    if (!visible) return;
+    if (!visible) {
+      this.loading = null;
+      this.queued = false;
+      return;
+    }
     void this.refresh();
     if (opening) {
       getChatMotion(this.container.ownerDocument).open(this.container);
@@ -118,14 +133,15 @@ export class Inbox {
 
   clearPage() {
     this.find('.inbox-scroll').scrollTop = 0;
-    this.items = null;
-    this.cursor = null;
+    this.page = null;
+    this.list.replaceChildren();
     this.loading = null;
     this.queued = false;
-    this.loadError = this.markError = '';
+    this.failedPage = this.retryThrough = null;
     this.render();
   }
 
+  /** @param {ApiError} error */
   sessionEnded(error) {
     if (error.status !== 401 && error.status !== 409) return false;
     this.setIdentity(null);
@@ -136,53 +152,44 @@ export class Inbox {
     return true;
   }
 
-  pageParams(more, size, principalId) {
-    // A hidden, previously loaded Inbox only needs its badge updated.
-    const countOnly = !more && this.container.hidden && this.items !== null;
-    const limit = more ? Math.min(20, LIMIT - size) : Math.max(20, size);
-    const params = new URLSearchParams({ limit: countOnly ? '1' : String(limit) });
-    if (more) params.set('before', String(this.cursor));
-    if (this.filter === 'unread') params.set('unread_only', 'true');
-    params.set('expected_principal_id', principalId);
-
-    return { params, countOnly };
-  }
-
   refresh(more = false) {
     if (!this.identity) return Promise.resolve(false);
+    // A background badge cannot replace the last page the reader actually saw.
+    if (this.container.hidden) return this.options.badge.refresh();
     if (this.loading) {
       if (!more) this.queued = true;
       return this.loading;
     }
-    const size = this.items?.length ?? 0;
-    if (more && (!this.cursor || size >= LIMIT)) return Promise.resolve(true);
-    const { params, countOnly } = this.pageParams(more, size, this.identity.id);
-    this.loadError = '';
-    const work = this.options
-      .api('/browser/notifications?' + params)
+    return this.loadPage(this.identity.id, more);
+  }
+
+  /** @param {string} principal @param {boolean} more */
+  loadPage(principal, more) {
+    const current = this.page;
+    const size = current ? current.items.length : 0;
+    if (more && (!current?.has_more || size >= LIMIT)) return Promise.resolve(true);
+    const earlier = more ? current : null;
+    const work = readNotifications(this.options.api, principal, {
+      before: earlier?.next_cursor,
+      limit: earlier ? Math.min(20, LIMIT - size) : Math.max(20, size),
+      unreadOnly: this.filter === 'unread',
+    })
       .then((data) => {
         if (this.loading !== work) return false;
-        // Older pages cannot advance the snapshot used by Mark all read.
-        if (!more) {
-          this.count = data.unread_count;
-          this.latest = data.latest_seq;
-          this.options.onCount(this.count);
-        }
-        if (!countOnly) {
-          this.items = more ? appendPage(this.items ?? [], data.items).slice(0, LIMIT) : data.items;
-          this.cursor = data.has_more ? data.next_cursor : null;
-        }
+        this.page = earlier ? addEarlier(earlier, data) : data;
+        if (!earlier) this.options.badge.show(data.unread_count);
+        this.failedPage = null;
         return true;
       })
       .catch((error) => {
         if (this.loading === work && !this.sessionEnded(error))
-          this.loadError = 'Couldn’t refresh your inbox.';
+          this.failedPage = earlier ? 'earlier' : 'latest';
         return false;
       })
       .finally(() => {
         if (this.loading !== work) return;
         this.loading = null;
-        this.render();
+        this.render({ rows: this.page !== current });
         if (this.queued) {
           this.queued = false;
           void this.refresh();
@@ -193,26 +200,22 @@ export class Inbox {
     return work;
   }
 
-  async markAll() {
+  /** @param {string|undefined} through */
+  async markAll(through) {
     const owner = this.identity;
-    if (!owner || this.marking || !this.count) return;
+    if (!owner || this.marking || !through || through === '0') return;
     this.marking = true;
-    this.markError = '';
+    this.retryThrough = null;
     this.render();
     try {
-      await this.options.api('/browser/notifications/read', {
-        method: 'POST',
-        data: { through_seq: this.latest, expected_principal_id: owner.id },
-      });
+      await markNotifications(this.options.api, owner.id, through);
       if (owner !== this.identity) return;
-      // Discard any pre-write responses, including a new filter's first page.
+      // Discard any pre-write responses, including a new filter’s first page.
       this.loading = null;
       this.queued = false;
-      await this.options.onRead();
-      if (owner === this.identity) await this.refresh();
+      await Promise.all([this.options.onRead(), this.refresh()]);
     } catch (error) {
-      if (owner === this.identity && !this.sessionEnded(error))
-        this.markError = 'Couldn’t mark messages read. Try again.';
+      if (owner === this.identity && !this.sessionEnded(error)) this.retryThrough = through;
     } finally {
       if (owner === this.identity) {
         this.marking = false;
@@ -221,9 +224,10 @@ export class Inbox {
     }
   }
 
+  /** @param {string} id */
   rowFor(id) {
     const row = button('', 'inbox-item', async () => {
-      const current = this.items?.find((item) => item.id === id);
+      const current = this.page?.items.find((item) => item.id === id);
       if (!current) return;
       const owner = this.identity;
       row.setAttribute('aria-busy', 'true');
@@ -240,62 +244,89 @@ export class Inbox {
     return row;
   }
 
+  /** @param {string} error */
   renderToolbar(error) {
-    const { filters, filter, count, marking, loading, identity, find } = this;
+    const { filters, filter, marking, loading, identity, find } = this;
+    const count = this.page ? this.page.unread_count : 0;
     for (const button of filters)
       button.setAttribute('aria-pressed', String(button.dataset.inboxFilter === filter));
     showBadgeCount(find('.inbox-unread-total'), count);
-    const mark = find('.inbox-mark');
+    const mark = find('button.inbox-mark');
     mark.disabled = !count || marking;
-    mark.querySelector('.inbox-mark-label').textContent = marking ? 'Marking…' : 'Mark all read';
-    const notice = error || (!this.items ? 'Loading your inbox…' : '');
+    setText($('.inbox-mark-label', mark), marking ? 'Marking…' : 'Mark all read');
+    const notice = error || (!this.page ? 'Loading your inbox…' : '');
     const status = find('.inbox-status');
-    status.textContent = notice;
+    setText(status, notice);
     status.hidden = !notice || !identity;
     find('.inbox-retry').hidden = !error || Boolean(loading) || marking;
   }
 
+  /** @param {string} error @param {number} shown */
   renderFooter(error, shown) {
-    const { cursor, filter, loading, items, find } = this;
-    const capped = !!cursor && shown >= LIMIT;
+    const { page, filter, loading, find } = this;
+    const capped = Boolean(page?.has_more) && shown >= LIMIT;
     const empty = find('.inbox-empty');
-    empty.hidden = !items || Boolean(loading) || Boolean(error) || shown > 0;
-    empty.querySelector('h2').textContent = FILTERS[filter].title;
-    empty.querySelector('p').textContent = FILTERS[filter].empty;
-    const more = find('.inbox-more');
-    more.hidden = !cursor || capped;
+    empty.hidden = !page || Boolean(loading) || Boolean(error) || shown > 0;
+    setText($('h2', empty), FILTERS[filter].title);
+    setText($('p', empty), FILTERS[filter].empty);
+    const more = find('button.inbox-more');
+    more.hidden = !page?.has_more || capped;
     more.disabled = Boolean(loading);
     more.textContent = loading ? 'Loading…' : 'Show earlier';
     const limit = find('.inbox-limit');
     limit.hidden = !capped;
-    limit.textContent = FILTERS[filter].limit;
+    setText(limit, FILTERS[filter].limit);
+  }
+
+  // A directory refresh can finish after the page. Build at most one icon
+  // per sender and leave unchanged images mounted.
+  refreshPeople() {
+    if (this.container.hidden || !this.page) return;
+    const senders = new Map(this.page.items.map((item) => [item.id, item.sender]));
+    /** @type {Map<string,HTMLElement>} */
+    const icons = new Map();
+    for (const row of $$('button[data-inbox-message]', this.list)) {
+      const sender = senders.get(row.dataset.inboxMessage ?? '');
+      if (!sender) continue;
+      const icon = icons.get(sender.id) ?? this.options.avatar(sender.name, sender.id);
+      icons.set(sender.id, icon);
+      const face = $('.inbox-avatar', row);
+      if (!face.firstElementChild?.isEqualNode(icon)) face.replaceChildren(icon.cloneNode(true));
+    }
   }
 
   renderRows() {
-    const { list, items, options } = this;
-    const previous = new Map([...list.children].map((row) => [row.dataset.inboxMessage, row]));
+    const { list, page } = this;
+    const previous = new Map(
+      [...$$('button[data-inbox-message]', list)].map((row) => [row.dataset.inboxMessage, row]),
+    );
     const dividerFor = dayDividers(list);
 
     /** @type {Element[]} */
     const nodes = [];
-    items?.forEach((item) => {
+    page?.items.forEach((item) => {
       const divider = dividerFor(item);
       if (divider) nodes.push(divider);
       const row = previous.get(item.id) ?? this.rowFor(item.id);
-      nodes.push(paintRow(row, item, options.avatar));
+      nodes.push(paintRow(row, item));
     });
     reconcileChildren(list, nodes);
+    this.refreshPeople();
   }
 
-  render() {
-    const { list, container, items } = this;
+  render({ rows = false } = {}) {
+    const { list, container, page } = this;
     const focused = /** @type {Element} */ (document.activeElement),
       hadFocus = container.contains(focused);
-    const error = this.markError || this.loadError;
+    const error = this.retryThrough
+      ? 'Couldn’t mark messages read. Try again.'
+      : this.failedPage
+        ? 'Couldn’t refresh your inbox.'
+        : '';
     this.renderToolbar(error);
     list.setAttribute('aria-busy', String(Boolean(this.loading)));
-    this.renderRows();
-    this.renderFooter(error, items?.length ?? 0);
+    if (rows) this.renderRows();
+    this.renderFooter(error, page?.items.length ?? 0);
     if (hadFocus && !container.hidden) this.restoreFocus(focused);
   }
 

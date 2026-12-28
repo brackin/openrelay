@@ -4,10 +4,13 @@ import { $, el, button as domButton, icon, reconcileChildren } from '../shared/d
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
 import { EMOJI_GROUPS, EMOJI_NAMES } from './emoji-data.js';
 
+/** @import { Reaction } from './message-reactions.js' */
+/** @typedef {NonNullable<ReturnType<typeof fitPopover>>} View */
 export const QUICK = ['👍', '‼️', '🤣'];
 const POPULAR = [...QUICK, '❤️', '🔥', '🎉', '👀', '😂', '🙏', '🤔', '✅', '🙌'];
 const ALL = EMOJI_GROUPS.flatMap((group) => group.emoji);
 const names = new Map(ALL.map((emoji, index) => [emoji, EMOJI_NAMES[index]]));
+/** @param {string} emoji */
 export const nameOf = (emoji) => names.get(emoji) || emoji;
 // The picker shows this many emoji at first and adds this many for each Show more.
 const PAGE = 240;
@@ -16,7 +19,7 @@ const PAGE = 240;
  * @param {string} label @param {string} className @param {(event: MouseEvent) => void} run
  */
 export function button(label, className, run) {
-  return domButton('', className, run, { 'aria-label': label, title: label });
+  return domButton('', { class: className, 'aria-label': label, title: label }, run);
 }
 // Where a picker's message is on screen. A scroll closes the picker only once it moves this.
 /** @param {Element} anchor */
@@ -25,6 +28,7 @@ const spotOf = (anchor) => (anchor.closest('.message') || anchor).getBoundingCli
 /** @type {string[] | undefined} */
 let searchTerms;
 // The emoji matching a search, or else those in the chosen category.
+/** @param {string} query @param {string} categoryId */
 export function emojiChoices(query, categoryId) {
   if (query) {
     const terms = (searchTerms ??= ALL.map((emoji, index) =>
@@ -36,12 +40,14 @@ export function emojiChoices(query, categoryId) {
   return EMOJI_GROUPS.find((group) => group.id === categoryId)?.emoji || [];
 }
 // How many emoji a search found, and how many of them show.
+/** @param {number} total @param {number} shown */
 function searchSummary(total, shown) {
   if (!total) return 'No matching emoji.';
   return `${total} ${total === 1 ? 'result' : 'results'}${total > shown ? ' · showing ' + shown : ''}`;
 }
 
 // The tooltip sits centred above its pill, or below when there is more room there.
+/** @param {HTMLElement} tooltip @param {View} view */
 function placeTooltip(tooltip, view) {
   const { rect, leftEdge, topEdge, right, bottom } = view;
   let box = tooltip.getBoundingClientRect();
@@ -63,6 +69,7 @@ function placeTooltip(tooltip, view) {
   );
 }
 
+/** @param {HTMLElement} picker @param {View} view */
 function placePicker(picker, view) {
   const { rect, leftEdge, topEdge, right, bottom } = view,
     box = picker.getBoundingClientRect();
@@ -88,7 +95,7 @@ export class ReactionPopovers {
   tooltipEmoji = $('.reaction-card-emoji', this.tooltip);
   tooltipPeople = $('ul.reaction-people', this.tooltip);
 
-  /** @param {{avatar:(name:string,id:string)=>HTMLElement, lookup:(id:string,emoji:string)=>any, toggle:(id:string,emoji:string)=>void}} actions */
+  /** @param {{avatar:(name:string,id:string)=>HTMLElement, lookup:(id:string,emoji:string)=>Reaction|undefined, toggle:(id:string,emoji:string)=>void}} actions */
   constructor(actions) {
     this.actions = actions;
     const { picker, search, category, more, tooltip } = this;
@@ -175,6 +182,7 @@ export class ReactionPopovers {
     if (focus && previous.isConnected) previous.focus({ preventScroll: true });
   }
 
+  /** @param {string} id @param {string} className */
   addButton(id, className) {
     const add = button('Add a reaction', className, () => this.showPicker(add));
     add.append(
@@ -261,6 +269,7 @@ export class ReactionPopovers {
     pill.addEventListener('pointerleave', this.leaveTooltip);
     pill.addEventListener('blur', this.leaveTooltip);
   }
+  /** @param {Reaction} reaction */
   renderTooltip(reaction) {
     const { tooltip, tooltipPeople, tooltipEmoji } = this;
     tooltipEmoji.textContent = reaction.emoji;

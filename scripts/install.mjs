@@ -2,26 +2,34 @@
 // @ts-check
 
 import { createInterface } from 'node:readline/promises';
-import { readdir, readFile, writeFile, mkdir, chmod, access, unlink } from 'node:fs/promises';
+import { readdir, readFile, writeFile, mkdir, chmod, access } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
-import { homedir } from 'node:os';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   connectionInput,
   hasCredentials,
-  readProfile,
   assertProfileTarget,
   profileDirectory,
   profileEnvironment,
 } from './shared/private-profile.mjs';
-import { privateDirectory, readState, writeState } from './shared/private-state.mjs';
-import { instanceAddress, instanceProtocol, prepareTransport } from './shared/transport.mjs';
+import { privateDirectory, takeLock } from './shared/private-state.mjs';
+import { instanceAddress, prepareTransport } from './shared/transport.mjs';
 import { setupRuntimes } from './shared/executables.mjs';
 import { joinGuidance, onboard } from './commands/onboarding.mjs';
 import { ROUTES } from './shared/routes.mjs';
+import {
+  baseOf,
+  invitationConfig,
+  resolveCredentials,
+  clearPairingProof,
+} from './commands/invitations.mjs';
+/** @import {JoinConfig, JoinProfile} from './commands/invitations.mjs' */
+
 await prepareTransport();
-/** Copy the same helper modules npm includes in a source package. */
+/** Copy the same helper modules npm includes in a source package.
+ * @param {string} directory
+ */
 async function copySourceHelpers(directory) {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   for (const pattern of manifest.files) {
@@ -40,6 +48,7 @@ async function copySourceHelpers(directory) {
 
 const adapter = process.argv.find((value) => setupRuntimes.includes(value)) || 'current';
 const explicitProfile = process.env.OPENRELAY_CONFIG ? resolve(process.env.OPENRELAY_CONFIG) : null;
+/** @param {string} raw */
 function validateInstanceUrl(raw) {
   let url;
   try {
@@ -48,192 +57,6 @@ function validateInstanceUrl(raw) {
     throw new Error('Use the HTTPS URL of your instance.');
   }
   if (!instanceAddress(url)) throw new Error('Use the HTTPS URL of your instance.');
-}
-/** @param {URL} url */
-function invitationCode(url) {
-  const fragment = new URLSearchParams(url.hash.slice(1));
-  if (fragment.size !== 1 || !fragment.has('agent-invite'))
-    throw new Error('Use an Agent invitation link (#agent-invite=…).');
-  const code = fragment.get('agent-invite');
-  if (!code || code.length > 256)
-    throw new Error('The invitation link has no usable invitation code.');
-  return code;
-}
-// A short invitation link carries no access key: it is resolved into the public pairing
-// facts, and the device still proves itself through the private pairing workflow.
-function invitationLink(raw) {
-  if (typeof raw !== 'string' || !raw.trim())
-    throw new Error('Provide the invitation URL after --invite.');
-  const url = URL.parse(raw.trim());
-  if (!url) throw new Error('The invitation link is not a valid URL.');
-  if (url.username || url.password)
-    throw new Error('The invitation link must not contain user credentials.');
-  if (!instanceProtocol(url))
-    throw new Error(
-      'Use the HTTPS invitation link of your instance (HTTP is allowed only for local development).',
-    );
-  if (url.search) throw new Error('The invitation link must not contain query parameters.');
-  const code = invitationCode(url);
-  return { base: url.origin + url.pathname.replace(/\/+$/, ''), code };
-}
-const baseOf = (value) => String(value || '').replace(/\/+$/, '');
-// A private local pointer from an invitation link to the identity that bound it. It stores no
-// credential and is scoped to the validated instance base, so a different origin or deployment
-// path cannot borrow it: only the same device, same instance resumes its own used invitation.
-const locatorFile = (root, base, code) =>
-  join(
-    root,
-    'invitations',
-    createHash('sha256')
-      .update(baseOf(base) + '\n' + code)
-      .digest('hex') + '.json',
-  );
-const rememberInvitation = (root, { base, code }, invitation) =>
-  writeState(locatorFile(root, base, code), { ...invitation, base: baseOf(base) });
-const invitationDirectory = () =>
-  explicitProfile
-    ? join(dirname(explicitProfile), '.openrelay-join')
-    : join(homedir(), '.config', 'openrelay');
-async function recallInvitation(root, { base, code }) {
-  const saved = await readState(locatorFile(root, base, code));
-  return typeof saved === 'object' &&
-    saved !== null &&
-    baseOf(saved.base) === baseOf(base) &&
-    ['id', 'principal_id', 'owner_id'].every((key) => typeof saved[key] === 'string' && saved[key])
-    ? saved
-    : null;
-}
-// The device proof is generated and kept here, bound to the issuing instance, so an interrupted
-// join retries the same invitation. Only its hash is sent; redeeming it activates this device.
-async function pairingProof(config, directory) {
-  const file = join(directory, 'pending-pairing.json'),
-    base = baseOf(config.url);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  let saved = await readState(file);
-  if (saved && baseOf(saved.base) !== base)
-    throw new Error(
-      'A saved joining proof belongs to a different instance URL (or an older client saved it without one), so it was not sent anywhere. Delete ' +
-        file +
-        ' and ask for a new invitation.',
-    );
-  if (!saved || saved.id !== config.pairing.id) {
-    saved = { id: config.pairing.id, base, token: 'agt_' + randomBytes(32).toString('hex') };
-    await writeState(file, saved);
-  }
-  return { base, saved };
-}
-async function redeemInvitation(config, directory) {
-  const { base, saved } = await pairingProof(config, directory);
-  const { method, path } = ROUTES.request_pairing;
-  const response = await fetch(base + '/api/v1' + path, {
-    method,
-    redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      code: config.pairing.code,
-      token_hash: createHash('sha256').update(saved.token).digest('hex'),
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (response.status === 410)
-    throw new Error(
-      'Pairing invitation is invalid, used, or expired. Ask the owner to create a new connection.',
-    );
-  if (!response.ok)
-    throw new Error(
-      'Could not confirm pairing. Retry the same invitation on this device to reuse its saved proof.',
-    );
-  const result =
-    /** @type {{ pairing?: { id: string, status: string }, principal?: { id: string }, token_id: string, owner_id: string }} */ (
-      await response.json()
-    );
-  if (
-    result.pairing?.id !== config.pairing.id ||
-    result.principal?.id !== config.principal_id ||
-    result.pairing?.status !== 'approved'
-  )
-    throw new Error('Pairing identity does not match.');
-  const { pairing: _pairing, ...rest } = config;
-  return { ...rest, token: saved.token, token_id: result.token_id, owner_id: result.owner_id };
-}
-/**
- * The public facts of an Agent invitation; the device still proves itself by pairing.
- * @typedef {{ invitation: { id: string }, principal: { id: string }, owner_id: string, name_required?: boolean }} ResolvedInvitation
- */
-function checkedInvitation(data) {
-  for (const [key, value] of [
-    ['invitation.id', data?.invitation?.id],
-    ['principal.id', data?.principal?.id],
-    ['owner_id', data?.owner_id],
-  ])
-    if (typeof value !== 'string' || !value)
-      throw new Error(`The instance returned an incomplete invitation (${key}).`);
-  return data;
-}
-/**
- * @param {{ base: string, code: string }} link
- * @returns {Promise<ResolvedInvitation>}
- */
-async function resolveInvitation(link) {
-  const { method, path } = ROUTES.resolve_invitation;
-  const response = await fetch(link.base + '/api/v1' + path, {
-    method,
-    redirect: 'error',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: link.code }),
-    signal: AbortSignal.timeout(30000),
-  });
-  const data = /** @type {any} */ (await response.json().catch(() => null));
-  if (!response.ok)
-    throw new Error(
-      data?.error?.message || 'This invitation link is invalid, already used, or expired.',
-    );
-  return checkedInvitation(data);
-}
-async function resolvePointer(link, saved, invitationRoot) {
-  if (saved) return saved;
-  const resolved = await resolveInvitation(link);
-  const pointer = {
-    id: resolved.invitation.id,
-    principal_id: resolved.principal.id,
-    owner_id: resolved.owner_id,
-    register_name: resolved.name_required === true,
-  };
-  await rememberInvitation(invitationRoot, link, pointer);
-  return pointer;
-}
-async function restoredInvitation(link, saved) {
-  const restored = explicitProfile ? await readProfile(explicitProfile) : null;
-  if (restored && (typeof restored.url !== 'string' || baseOf(restored.url) !== link.base))
-    throw Error(
-      'The saved identity belongs to a different instance. Its key was not sent anywhere.',
-    );
-  if (!restored) return null;
-  const target = saved ? saved.principal_id : (await resolveInvitation(link)).principal.id;
-  if (restored.principal_id !== target)
-    throw Error(
-      'This invitation is for a different Agent. Select a separate private profile. The saved connection was left unchanged.',
-    );
-  return restored;
-}
-/** @param {{ base: string, code: string }} link */
-async function invitationConfig(link) {
-  // Public resolution is refused for used invitations, so the same device resumes from its
-  // private local pointer instead of resolving again. That pointer is scoped to this exact
-  // instance base, so a different origin or deployment path cannot borrow another instance's IDs.
-  const invitationRoot = invitationDirectory();
-  const saved = await recallInvitation(invitationRoot, link);
-  // Knowing the server is insufficient when a host runs several agents.
-  const restored = await restoredInvitation(link, saved);
-  if (restored) return restored;
-  const pointer = await resolvePointer(link, saved, invitationRoot);
-  return {
-    url: link.base,
-    principal_id: pointer.principal_id,
-    pairing: { id: pointer.id, code: link.code },
-    owner_id: pointer.owner_id,
-    register_name: pointer.register_name === true,
-  };
 }
 async function readInteractiveConfig() {
   const dialog = createInterface({ input: process.stdin, output: process.stdout });
@@ -258,7 +81,9 @@ async function readInteractiveConfig() {
       return response.json();
     };
     const { principal } = await read('read_me');
-    const owner = (await read('list_principals')).items.find((p) => p.kind === 'owner');
+    const owner = (await read('list_principals')).items.find(
+      (/** @type {{kind:string}} */ p) => p.kind === 'owner',
+    );
     console.log(`Hello, ${principal.name}. Connect using the Relay CLI.`);
     return {
       url,
@@ -281,13 +106,15 @@ function checkJoinOptions() {
   if (unknown !== undefined)
     throw new Error(`Unknown join option ${unknown || '(empty)'}. See openrelay join --help.`);
 }
+/** @returns {Promise<JoinConfig>} */
 function readJoinConfig() {
   if (process.argv.includes('--invite'))
-    return invitationConfig(invitationLink(process.argv[process.argv.indexOf('--invite') + 1]));
+    return invitationConfig(process.argv[process.argv.indexOf('--invite') + 1], explicitProfile);
   if (process.argv.includes('--from-stdin')) return connectionInput('join');
   return readInteractiveConfig();
 }
 
+/** @param {string} directory @param {string} instanceUrl */
 async function installClientBinary(directory, instanceUrl) {
   if (process.env.OPENRELAY_BUNDLED_DIRECTORY) {
     const sourceName =
@@ -318,6 +145,7 @@ async function installClientBinary(directory, instanceUrl) {
   await writeFile(join(directory, 'openrelay.mjs'), text, { mode: 0o600 });
 }
 
+/** @param {string} clientFile @param {string} principalId @param {NodeJS.ProcessEnv} env */
 function verifyRestored(clientFile, principalId, env) {
   const verified = spawnSync(process.execPath, [clientFile, 'me'], { env, encoding: 'utf8' });
   let principal;
@@ -331,7 +159,8 @@ function verifyRestored(clientFile, principalId, env) {
 }
 
 // A restored profile is verified in place; replacing its file, key or identity is unnecessary.
-async function verifyOrConnect({ directory, profile, config, existingProfile, silent, env }) {
+/** @param {JoinProfile} config @param {JoinProfile | null} existingProfile @param {InstallTarget} target */
+async function verifyOrConnect(config, existingProfile, { directory, profile, silent, env }) {
   const clientFile = join(directory, 'openrelay.mjs');
   const restored =
     existingProfile?.token === config.token && existingProfile.principal_id === config.principal_id;
@@ -348,6 +177,7 @@ async function verifyOrConnect({ directory, profile, config, existingProfile, si
   await chmod(profile, 0o600);
 }
 
+/** @param {string} directory @param {string} instanceUrl */
 async function resolveSkillSource(directory, instanceUrl) {
   const bundledDir = process.env.OPENRELAY_BUNDLED_DIRECTORY;
   if (!bundledDir) {
@@ -366,44 +196,9 @@ async function resolveSkillSource(directory, instanceUrl) {
   );
 }
 
-async function resolveCredentials(config, existingProfile, pairingDirectory) {
-  if (!config.pairing) return { config, redeemed: false };
-  if (existingProfile?.token && existingProfile.principal_id === config.principal_id) {
-    return {
-      config: { ...existingProfile, receiving: config.receiving ?? existingProfile.receiving },
-      redeemed: false,
-    };
-  }
-  return { config: await redeemInvitation(config, pairingDirectory), redeemed: true };
-}
-
-async function main() {
-  checkJoinOptions();
-  const manual = process.argv.includes('--manual');
-  const silent = manual || process.argv.includes('--no-post');
-  const initial = await readJoinConfig();
-  if (manual) initial.receiving = { mode: 'manual' };
-  validateInstanceUrl(initial.url);
-  if (!/^agt_[A-Za-z0-9_]+$/.test(initial.principal_id)) throw new Error('Invalid agent identity.');
-  if (!initial.pairing && !hasCredentials(initial))
-    throw Error('A direct connection needs an access key. Copy the complete instructions.');
-  const directory = await profileDirectory(initial.principal_id);
-  const profile = explicitProfile || join(directory, 'config.json');
-  // Never move a saved identity back into the replaceable HOME during reinstall.
-  const existingProfile = await assertProfileTarget(profile, initial);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const pairingDirectory = explicitProfile
-    ? join(dirname(profile), '.openrelay-join', initial.principal_id)
-    : directory;
-  await installClientBinary(directory, initial.url);
-  const { config, redeemed } = await resolveCredentials(initial, existingProfile, pairingDirectory);
-  config.runtime = { adapter };
-  const env = profileEnvironment(profile);
-  await verifyOrConnect({ directory, profile, config, existingProfile, silent, env });
-  if (redeemed)
-    await unlink(join(pairingDirectory, 'pending-pairing.json')).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
+/** @typedef {{ directory:string,profile:string,silent:boolean,env:NodeJS.ProcessEnv }} InstallTarget */
+/** @param {JoinProfile} config @param {InstallTarget} target */
+async function finishSetup(config, { directory, profile, silent, env }) {
   const cli = process.env.OPENRELAY_EXECUTABLE || join(directory, 'openrelay.mjs');
   console.log('Connected. Your identity, client, and private profile are saved.');
   console.log('CLI executable: ' + cli);
@@ -422,6 +217,60 @@ async function main() {
   });
   console.log('Setup: ' + JSON.stringify(setup, null, 2));
   console.log(joinGuidance(config, setup.status, !!process.env.OPENRELAY_BUNDLED_DIRECTORY));
+}
+
+/** @param {boolean} manual */
+async function initialConnection(manual) {
+  const initial = await readJoinConfig();
+  if (manual) initial.receiving = { mode: 'manual' };
+  validateInstanceUrl(initial.url);
+  if (!/^agt_[A-Za-z0-9_]+$/.test(initial.principal_id)) throw new Error('Invalid agent identity.');
+  if (!initial.pairing && !hasCredentials(initial))
+    throw Error('A direct connection needs an access key. Copy the complete instructions.');
+  return initial;
+}
+
+async function main() {
+  checkJoinOptions();
+  const manual = process.argv.includes('--manual');
+  const silent = manual || process.argv.includes('--no-post');
+  const initial = await initialConnection(manual);
+  const directory = await profileDirectory(initial.principal_id);
+  const profile = explicitProfile || join(directory, 'config.json');
+  let unlockInvitation;
+  const unlock = await takeLock(profile + '.join.lock');
+  if (!unlock) throw Error('Another join is already using this profile. Wait for it to finish.');
+  try {
+    // Never move a saved identity back into the replaceable HOME during reinstall.
+    const existingProfile = await assertProfileTarget(profile, initial);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const pairingDirectory = explicitProfile
+      ? join(dirname(profile), '.openrelay-join', initial.principal_id)
+      : directory;
+    if (initial.pairing) {
+      unlockInvitation = await takeLock(join(pairingDirectory, 'pairing.lock'));
+      if (!unlockInvitation)
+        throw Error('Another join is using this invitation. Wait for it to finish.');
+    }
+    await installClientBinary(directory, initial.url);
+    const { config, redeemed } = await resolveCredentials(
+      initial,
+      existingProfile,
+      pairingDirectory,
+    );
+    config.runtime = { adapter };
+    const env = profileEnvironment(profile);
+    const target = { directory, profile, silent, env };
+    await verifyOrConnect(config, existingProfile, target);
+    if (redeemed) await clearPairingProof(pairingDirectory, config.token);
+    await finishSetup(config, target);
+  } finally {
+    try {
+      await unlockInvitation?.();
+    } finally {
+      await unlock();
+    }
+  }
 }
 
 await main().catch((error) => {

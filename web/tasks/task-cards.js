@@ -4,6 +4,7 @@
 import { keepMessagePosition } from '../chat/chat-scroll.js';
 import { ago } from '../shared/time.js';
 import { $$, el, icon } from '../shared/dom.js';
+import { isRecord } from '../shared/api-client.js';
 import { createTaskRefresh } from './task-refresh.js';
 const TASK_ID = /^tsk_[A-Za-z0-9_-]{1,76}$/;
 const TASK_ICONS = {
@@ -29,13 +30,15 @@ export function taskIcon(kind = 'task') {
   return icon(TASK_ICONS[kind]);
 }
 export function taskOwnerSymbol(available = false) {
-  const node = el('span', 'task-owner-any' + (available ? ' is-available' : ''), undefined, {
+  const node = el('span', {
+    class: 'task-owner-any' + (available ? ' is-available' : ''),
     'aria-hidden': 'true',
   });
   node.append(taskIcon(available ? 'group' : 'person'));
   return node;
 }
-/** @typedef {Record<string, any>} Task A task as the API returns it. */
+/** @import { Task as Detail, TaskSummary, Message } from '../types.js' */
+/** @typedef {Detail | TaskSummary} Task */
 /** @param {Task} task */
 export function taskStatus(task) {
   return task.archived
@@ -71,14 +74,13 @@ export function isOverdue(task) {
  * @param {Task} task @param {{ decorative?: boolean }} [options]
  */
 export function statusMark(task, { decorative = false } = {}) {
-  return el(
-    'span',
-    'task-status-mark is-' +
+  return el('span', {
+    class:
+      'task-status-mark is-' +
       task.status +
       (task.status === 'open' && task.available_to_agents ? ' is-available' : ''),
-    undefined,
-    decorative ? { 'aria-hidden': 'true' } : { role: 'img', 'aria-label': taskStatus(task) },
-  );
+    ...(decorative ? { 'aria-hidden': 'true' } : { role: 'img', 'aria-label': taskStatus(task) }),
+  });
 }
 /** The task ID of a local app link without a query or credentials. @param {string} value */
 function taskURL(value) {
@@ -110,9 +112,10 @@ function assignment(task, { owner, face }) {
   return { picture: face(id), label: task.accepted_by ? owner : `Requested from ${owner}` };
 }
 /** @param {Task} task */
-function taskOutcome(task) {
-  if (task.status === 'done') return task.result || task.result_excerpt;
-  if (task.status === 'blocked') return task.blocked_reason || task.blocked_reason_excerpt;
+export function taskOutcome(task) {
+  if (task.status === 'done') return 'result' in task ? task.result : task.result_excerpt;
+  if (task.status === 'blocked')
+    return 'blocked_reason' in task ? task.blocked_reason : task.blocked_reason_excerpt;
 }
 /** Keep the avatar with its name when the deadline wraps.
  * @param {HTMLElement} copy @param {Task} task @param {Owner} person */
@@ -240,23 +243,22 @@ export function celebrate(element) {
   };
   element.addEventListener('animationend', done);
 }
-/** The task a shared-task message names, or null. @param {any} message */
-function sharedTask(message) {
-  return message.type === 'json' &&
-    message.content?.kind === 'task' &&
-    TASK_ID.test(message.content.task_id || '')
-    ? message.content.task_id
-    : null;
-}
-/** The one agent a private task offer went to, or '' for an offer shared in a conversation. @param {any} message */
-function offeredOnlyTo(message) {
-  const mentions = Array.isArray(message.mentions) ? message.mentions : [];
-  return message.content.event === 'available' && mentions.length === 1 ? String(mentions[0]) : '';
+/** @param {Message} message */
+function sharedTask({ type, content, mentions }) {
+  if (type !== 'json' || !isRecord(content) || content.kind !== 'task') return null;
+  if (typeof content.task_id !== 'string' || !TASK_ID.test(content.task_id)) return null;
+  const privateOffer =
+    content.event === 'available' && Array.isArray(mentions) && mentions.length === 1;
+  return {
+    id: content.task_id,
+    offeredTo: privateOffer ? String(mentions[0]) : '',
+    completed: content.event === 'completed',
+  };
 }
 /**
  * Whether a message's own content shows above its task cards: not for a shared task, nor for a
  * message that is only a task link.
- * @param {any} message @param {string | null} reference
+ * @param {Message} message @param {string | null} reference
  */
 function showsContent(message, reference) {
   return !reference && !(typeof message.content === 'string' && taskURL(message.content.trim()));
@@ -302,18 +304,16 @@ export function createTaskCards({ api, onOpen, name = () => '', face = () => nul
     });
     return link;
   }
-  /** @param {any} message @param {HTMLElement} rendered */
+  /** @param {Message} message @param {HTMLElement} rendered */
   function decorate(message, rendered) {
-    const reference = sharedTask(message);
+    const { id: reference = null, offeredTo = '', completed = false } = sharedTask(message) ?? {};
     const ids = taskLinks(rendered, reference);
     if (!ids.size) return rendered;
     const group = el('div', 'task-card-content');
     if (showsContent(message, reference)) group.append(rendered);
-    const offeredTo = reference ? offeredOnlyTo(message) : '';
     for (const id of ids) {
       const link = card(id, offeredTo);
-      if (id === reference && message.content.event === 'completed')
-        link.classList.add('is-completion');
+      if (id === reference && completed) link.classList.add('is-completion');
       group.append(link);
     }
     return group;

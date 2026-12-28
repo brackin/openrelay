@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
@@ -313,6 +314,7 @@ test('quiet pages span gaps without leaking excluded reactions through cursors o
   assert.equal(inbox.reaction_updates.next_cursor, String(middle));
   assert.equal(inbox.reaction_updates.has_more, true);
   const recent = (await f.call('/reactions/updates?limit=2')).data;
+  assert.equal(recent.history_truncated, true);
   assert.deepEqual(
     recent.items.map((item) => item.seq),
     [String(middle), String(last - 3n)],
@@ -384,10 +386,11 @@ test('feed rejects malformed cursors and preserves 64-bit event sequences withou
 test('normal message reads include compact current reactions; inbox also exposes separate quiet author updates', async (t) => {
   const f = await conversationFixture(t),
     root = await f.createMessage({ thread_id: 'thr_team' });
+  seedProjectChannel(f.db);
   const reply = await f.createMessage({ thread_id: 'thr_team', reply_to: root.id });
-  const random = await f.createMessage({ thread_id: 'thr_random' });
+  const projects = await f.createMessage({ thread_id: 'thr_channel_projects' });
   const direct = await f.createMessage({ to: [f.b.id] });
-  for (const message of [root, reply, random, direct]) await react(f, message, '👍');
+  for (const message of [root, reply, projects, direct]) await react(f, message, '👍');
   const compact = [{ emoji: '👍', count: 1, reacted: true }];
   assert.deepEqual(
     (await f.call('/messages/' + root.id, { key: f.b.key })).data.message.reactions,
@@ -396,7 +399,7 @@ test('normal message reads include compact current reactions; inbox also exposes
   for (const path of [
     '/threads/thr_team',
     '/threads/' + direct.thread_id,
-    '/threads/thr_random',
+    '/threads/thr_channel_projects',
     '/threads/thr_team/topics',
     '/inbox',
   ]) {
@@ -470,6 +473,7 @@ test('reaction migration preserves existing messages and delivery state without 
     edited_at: null,
     audience: null,
   }));
+  before.native_wake_queue = before.native_wake_queue.map((row) => ({ ...row, event_body: null }));
   before.deliveries = before.deliveries.map((delivery) => ({ ...delivery, settled: 0 }));
   assert.deepEqual(await unchangedState(f), before);
   assert.deepEqual((await get(f, message)).data, { message_id: message.id, reactions: [] });

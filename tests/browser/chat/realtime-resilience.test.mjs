@@ -1,3 +1,5 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
+import { messagePosted, savedDrafts } from '../../helpers/chat-browser.mjs';
 import assert from 'node:assert/strict';
 import {
   browserTest,
@@ -102,7 +104,8 @@ for (const prefix of ['main', 'topic'])
 
 browserTest(
   'slow presence never blocks chat and an old identity response cannot expire a new session',
-  async ({ page, owner, muse, send, base }, t) => {
+  async ({ app, page, owner, muse, send, base }, t) => {
+    seedProjectChannel(app.database);
     const root = await send(muse, 'Ready before activity metadata');
     let release,
       requests = 0;
@@ -124,9 +127,9 @@ browserTest(
     assert.equal(requests, 1, 'messages load while the activity lookup is still pending');
     await page.locator('#main-message').fill('A useful draft');
     for (let index = 0; index < 3; index++) await dispatchOnline(page);
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.waitForFunction(
-      () => document.querySelector('#thread-title').textContent === 'Random',
+      () => document.querySelector('#thread-title').textContent === 'Projects',
     );
     assert.equal(requests, 1, 'forced checks and navigation do not overlap activity requests');
     // A private sign-in link replaces the identity inside this same page.
@@ -255,3 +258,58 @@ for (const scope of ['#messages', '#topic-messages'])
       assert.equal(await page.locator('#topic-message').inputValue(), 'Thread draft');
     },
   );
+
+browserTest(
+  'only the matching send receipt clears a committed reply and its retry key',
+  async (f) => {
+    const { page, owner } = f;
+    const root = await f.send(f.muse, 'Keep the right parent.');
+    await f.start('topic=' + root.id);
+    const responses = [
+      null,
+      { sender_id: undefined },
+      { thread_id: 'thr_elsewhere' },
+      { reply_to: 'msg_other' },
+      { idempotency_key: 'another-attempt' },
+      { content: 'Another send' },
+    ];
+    const requests = [];
+    await page.route('**/api/v1/messages', async (route) => {
+      const req = route.request();
+      if (req.method() !== 'POST') return route.continue();
+      requests.push({ data: req.postDataJSON(), key: req.headers()['idempotency-key'] });
+      if (requests.length > responses.length) return route.continue();
+      const response = await route.fetch();
+      const { message } = await response.json();
+      const changed = responses[requests.length - 1];
+      await route.fulfill({
+        response,
+        json: changed ? { message: { ...message, ...changed } } : {},
+      });
+    });
+    const reply = page.locator('#topic-message');
+    const content = 'Please keep this exact reply.';
+    await reply.fill(content);
+    for (const change of responses) {
+      const result = page.waitForResponse(messagePosted);
+      await page.locator('#topic-send').click();
+      assert.ok((await result).ok());
+      await waitForAppIdle(page);
+      const draft = (await savedDrafts(page, owner)).get('topic:' + root.id);
+      assert.deepEqual(draft?.attempt, requests[0], JSON.stringify(change));
+      assert.equal(await reply.inputValue(), content);
+      assert.equal(await page.locator('#topic-send').innerText(), 'Retry send');
+    }
+    const replay = page.waitForResponse(messagePosted);
+    await page.locator('#topic-send').click();
+    assert.equal((await (await replay).json()).replayed, true);
+    await waitForAppIdle(page);
+    assert.equal(await reply.inputValue(), '');
+    assert.equal(requests.length, responses.length + 1);
+    for (const attempt of requests) assert.deepEqual(attempt, requests[0]);
+    assert.equal(
+      f.app.database.prepare('SELECT count(*) n FROM messages WHERE reply_to=?').get(root.id).n,
+      1,
+    );
+  },
+);

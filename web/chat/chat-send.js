@@ -7,11 +7,14 @@
 /** @import { Branch, Chat, ChatState, PaneName } from './chat-state.js' */
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { $ } from '../shared/dom.js';
+import { confirmedText } from '../messages/send-receipt.js';
 import { PANES, stillOpen } from './chat-state.js';
-import { messageTooLong, selectedThread } from './chat-people.js';
+import { messageTooLong } from '../../scripts/shared/message-text.mjs';
+import { selectedThread } from './chat-people.js';
 import { saveDrafts, draft, switchReplyDraft } from './chat-drafts.js';
 import { attentionChoice, part, renderComposer, sendable } from './chat-composer.js';
 import { renderBranch, renderFeed, renderPane } from './chat-transcript.js';
+import { applyNewerEdit } from './paged-feed.js';
 import { refresh } from './chat-sync.js';
 
 // A top-level message belongs in the open channel's transcript; in a DM every message does.
@@ -23,6 +26,15 @@ function inFeed(state, message) {
       (!message.topic_root_id && !message.reply_to))
   );
 }
+// A live update can beat the POST response and include newer text, replies or a
+// changed thread status. A receipt only confirms the send, never resets that state.
+/** @param {Map<string,Message>} items @param {Message} message */
+function addPosted(items, message) {
+  const existing = items.get(message.id);
+  if (existing) applyNewerEdit(existing, message);
+  else items.set(message.id, message);
+  return !existing;
+}
 // Shows a message this page just posted in its transcript, then syncs. The change snapshot
 // already marks the new message, so the sync reloads what it touched without forcing everything
 // else (directory, task cards) to load again.
@@ -30,12 +42,12 @@ function inFeed(state, message) {
 export function receivePostedMessage(chat, message) {
   const { state } = chat;
   if (message && inFeed(state, message)) {
-    state.feed.items.set(message.id, { reply_count: 0, unread_count: 0, ...message });
-    renderFeed(chat, { added: true });
+    const added = addPosted(state.feed.items, { reply_count: 0, unread_count: 0, ...message });
+    renderFeed(chat, { added });
   }
   if (message && state.branch && message.topic_root_id === state.branch.root.id) {
-    state.branch.items.set(message.id, message);
-    renderBranch(chat, { added: true });
+    const added = addPosted(state.branch.items, message);
+    renderBranch(chat, { added });
   }
   void refresh(chat);
 }
@@ -44,7 +56,12 @@ export function receivePostedMessage(chat, message) {
  * @param {{ key: string | null, value: Draft, thread: Thread | null | undefined }} send
  */
 function canSend(state, prefix, { key, value, thread }) {
-  return Boolean(key) && !state.sending.has(key) && sendable(state, prefix, { value, thread });
+  if (!key || state.sending.has(key) || !sendable(state, prefix, { value, thread })) return false;
+  if (!messageTooLong(value.text)) return true;
+  const status = part(prefix, 'send-error');
+  status.textContent = 'This message is too long. Shorten it before sending.';
+  status.hidden = false;
+  return false;
 }
 // A new attempt for the draft, to the people it notifies. A draft whose chosen people all left
 // opens the attention menu instead. Returns whether the attempt was made.
@@ -75,15 +92,31 @@ function prepareAttempt({ state }, prefix, { value, thread }) {
   else if (attention.everyone) data.notify = 'all';
   else data.mentions = attention.selected;
   value.attempt = { key: crypto.randomUUID(), data };
-  saveDrafts(state, PANES[prefix].key(state));
+  if (!saveDrafts(state, PANES[prefix].key(state))) {
+    value.attempt = null;
+    const status = part(prefix, 'send-error');
+    status.hidden = false;
+    status.textContent = 'Couldn’t save the retry key. Free some browser storage and send again.';
+    return false;
+  }
   return true;
+}
+/** @typedef {{recipient_count: number, inactive_skipped?: number, warning?: string}} DeliverySummary */
+/** @param {DeliverySummary | undefined} delivery */
+function deliveryNote(delivery) {
+  if (!delivery) return '';
+  if (!delivery.recipient_count) return 'Saved here. No other active recipients.';
+  if (delivery.warning) return 'Sent to everyone · ' + delivery.recipient_count + ' recipients';
+  if (delivery.inactive_skipped)
+    return 'Sent to ' + delivery.recipient_count + ' · ' + delivery.inactive_skipped + ' inactive';
+  return '';
 }
 // The server saved the message: the draft empties, and its composer says so while it shows.
 /**
  * @param {Chat} chat @param {PaneName} prefix
- * @param {{ key: string | null, value: Draft, message: Message }} sent
+ * @param {{ key: string | null, value: Draft, message: Message, delivery?: DeliverySummary }} sent
  */
-function confirmSend(chat, prefix, { key, value, message }) {
+function confirmSend(chat, prefix, { key, value, message, delivery }) {
   const { state } = chat;
   value.text = '';
   value.targets = [];
@@ -95,6 +128,7 @@ function confirmSend(chat, prefix, { key, value, message }) {
   if (PANES[prefix].key(state) === key) {
     renderComposer(chat, prefix, { restore: true });
     part(prefix, 'send-result').textContent = 'Message sent.';
+    part(prefix, 'send-note').dataset.delivery = deliveryNote(delivery);
   }
   receivePostedMessage(chat, message);
 }
@@ -102,7 +136,8 @@ function confirmSend(chat, prefix, { key, value, message }) {
 // ended session says nothing here: the sign-in page takes over.
 /** @param {Chat} chat @param {PaneName} prefix @param {{ key: string | null, value: Draft, error: any }} failure */
 function failSend({ state }, prefix, { key, value, error }) {
-  if (rejected(error)) value.attempt = null;
+  if (value.attempt && error.code === 'identity_changed') value.attempt.identityChanged = true;
+  else if (rejected(error)) value.attempt = null;
   if (
     prefix === 'topic' &&
     ['audience_changed', 'choose_recipients', 'invalid_mentions'].includes(error.code)
@@ -117,9 +152,10 @@ function failSend({ state }, prefix, { key, value, error }) {
   if (PANES[prefix].key(state) === key) {
     const status = part(prefix, 'send-error');
     status.hidden = false;
-    status.textContent = value.attempt
-      ? 'The send wasn’t confirmed. Use Retry send; the same message will only be saved once.'
-      : error.message;
+    status.textContent =
+      value.attempt && !value.attempt.identityChanged
+        ? 'The send wasn’t confirmed. Use Retry send; the same message will only be saved once.'
+        : error.message;
   }
 }
 // Release the busy controls in the original pane. Restore focus only if it has not moved.
@@ -142,11 +178,6 @@ export async function send(chat, prefix) {
     thread = selectedThread(state, prefix),
     status = part(prefix, 'send-error');
   if (!canSend(state, prefix, { key, value, thread })) return;
-  if (messageTooLong(value.text)) {
-    status.textContent = 'This message is too long. Shorten it before sending.';
-    status.hidden = false;
-    return;
-  }
   if (!value.attempt && !prepareAttempt(chat, prefix, { value, thread })) return;
   const epoch = state.epoch,
     attempt = /** @type {SendAttempt} Made above if there was none. */ (value.attempt),
@@ -155,8 +186,10 @@ export async function send(chat, prefix) {
     returnToComposer = document.activeElement === submit;
   let confirmed = false;
   state.sending.add(key);
+  delete attempt.identityChanged;
   status.hidden = true;
   part(prefix, 'send-result').textContent = '';
+  delete part(prefix, 'send-note').dataset.delivery;
   // The retry key and draft are durable before dispatch. Paint the preview while the POST runs.
   const request = api('/messages', { method: 'POST', data: attempt.data, key: attempt.key });
   renderComposer(chat, prefix);
@@ -164,8 +197,13 @@ export async function send(chat, prefix) {
   try {
     const result = await request;
     if (epoch !== state.epoch) return;
+    const message = confirmedText(result.message, {
+      ...attempt.data,
+      key: attempt.key,
+      sender: state.me?.id,
+    });
     confirmed = true;
-    confirmSend(chat, prefix, { key, value, message: result.message });
+    confirmSend(chat, prefix, { key, value, message, delivery: result.delivery });
   } catch (error) {
     if (epoch !== state.epoch) return;
     failSend(chat, prefix, { key, value, error });

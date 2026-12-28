@@ -5,7 +5,7 @@
 /** @import { Message, Thread } from '../types.js' */
 /** @import { WorkingAgent } from './working-agents.js' */
 import { unauthorized } from '../shared/api-client.js';
-import { $, $$, el, openrelayMark } from '../shared/dom.js';
+import { $, $$, el, openrelayMark, setText } from '../shared/dom.js';
 import { PANES, PANE_NAMES, viewingChat } from './chat-state.js';
 import { isMember, otherMembers } from './chat-people.js';
 import { profileIcon } from './conversation-view.js';
@@ -79,9 +79,7 @@ function directAgent(state, thread) {
   if (thread?.kind !== 'direct' || !isMember(state, thread)) return null;
   const others = otherMembers(state, thread);
   const [only] = others;
-  return others.length === 1 && (state.people.get(only.id)?.kind || only.kind) === 'agent'
-    ? only.id
-    : null;
+  return others.length === 1 && only.kind === 'agent' ? only.id : null;
 }
 
 /** @param {ChatState} state */
@@ -115,7 +113,7 @@ function paintFace(state, face, agent) {
  */
 function workingLine() {
   const line = el('div', 'working-line'),
-    row = el('div', 'working-row', undefined, { 'aria-hidden': 'true' }),
+    row = el('div', { class: 'working-row', 'aria-hidden': 'true' }),
     faces = el('span', 'working-faces'),
     status = el('span', 'working-status'),
     copy = el('span', 'working-copy');
@@ -138,10 +136,6 @@ function fillFaces(state, row, agents) {
   corner.dataset.face = count;
   if (corner.hidden) corner.replaceChildren();
   else corner.replaceChildren(el('span', 'working-count', '+' + count));
-}
-/** @param {Element} element @param {string} text */
-function setText(element, text) {
-  if (element.textContent !== text) element.textContent = text;
 }
 /**
  * Brings the line up to date for these agents, earliest pickup first: faces, names, the longest
@@ -261,7 +255,7 @@ export function paintWorkingRow(row, working) {
   else if (!label) {
     const added = el('span', 'thread-working shimmer', 'Working…');
     added.append(
-      el('span', 'shimmer-band', undefined, { 'aria-hidden': 'true', 'data-text': 'Working…' }),
+      el('span', { class: 'shimmer-band', 'aria-hidden': 'true', 'data-text': 'Working…' }),
     );
     const when = row.querySelector(':scope > .thread-when');
     if (when) when.after(added);

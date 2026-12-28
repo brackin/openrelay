@@ -27,9 +27,9 @@ export async function readState(path, fallback = null) {
 /**
  * @param {string} path
  * @param {unknown} value JSON-serializable state.
- * @param {{ indent?: number, createOnly?: boolean }} [options] `createOnly` fails with EEXIST rather than replace a file.
+ * @param {{ indent?: number, createOnly?: boolean, beforePublish?:()=>Promise<void> }} [options] `createOnly` fails with EEXIST rather than replace a file.
  */
-export async function writeState(path, value, { indent, createOnly = false } = {}) {
+export async function writeState(path, value, { indent, createOnly = false, beforePublish } = {}) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = path + '.' + randomUUID() + '.tmp';
   let file;
@@ -39,6 +39,7 @@ export async function writeState(path, value, { indent, createOnly = false } = {
     await file.sync();
     await file.close();
     file = null;
+    await beforePublish?.();
     if (createOnly) await link(temporary, path);
     else await rename(temporary, path);
     // The directory sync keeps the committed name across host crashes, to the extent the
@@ -179,7 +180,20 @@ export async function takeLock(path) {
   };
 }
 
+/** Serialize checkpoint publication across CLI processes. @param {string} path */
+export async function lockCursor(path) {
+  const start = Date.now();
+  for (;;) {
+    const unlock = await takeLock(path + '.lock');
+    if (unlock) return unlock;
+    if (Date.now() - start > 30000)
+      throw Error('Another reader is still publishing this checkpoint.');
+    await pause(50);
+  }
+}
+
 // One native turn per checkout, even when two listener processes share it.
+/** @template T @param {string} cwd @param {AbortSignal|undefined} signal @param {()=>Promise<T>} work */
 export async function workspaceTurn(cwd, signal, work) {
   const root = await privateDirectory(
     join(tmpdir(), 'openrelay-workspaces-' + (process.getuid?.() ?? 'user')),

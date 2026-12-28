@@ -1,3 +1,4 @@
+import { seedProjectChannel } from './project-channel.mjs';
 import assert from 'node:assert/strict';
 import { draftGroupPrefix } from '../../web/chat/draft-store.js';
 import { nativeBrowserFixture } from './native-browser.mjs';
@@ -9,12 +10,13 @@ export async function waitForTopicEntrance(page) {
     .evaluate((panel) => Promise.all(panel.getAnimations().map((animation) => animation.finished)));
 }
 
-export async function randomChannelFixture(t) {
+export async function projectChannelFixture(t) {
   const f = await nativeBrowserFixture(t);
+  seedProjectChannel(f.app.database);
   await f.start();
-  await f.page.locator('#random-link').click();
+  await f.page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
   await f.page.waitForFunction(
-    () => document.querySelector('#thread-title').textContent === 'Random',
+    () => document.querySelector('#thread-title').textContent === 'Projects',
   );
   return f;
 }

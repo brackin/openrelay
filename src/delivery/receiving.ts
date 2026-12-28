@@ -131,15 +131,16 @@ const eventStreamStatus = (env: Env, id: string, active: number) => {
   return { supported: true, connected: connections > 0, connections };
 };
 
-export async function receivingStatus(env: Env) {
+function receivingAgents(env: Env) {
   // Without the partial index SQLite 3.54 can count by scanning the recipient's entire ACK history.
-  const results = many(
+  return many(
     env.DB,
     shape({
       id: text,
       name: text,
       active: num,
       archived_at: maybe(text),
+      revision: num,
       avatar: maybe(text),
       connection_state: literal('connected', 'disabled', 'invited', 'not_connected'),
       last_checked_at: maybe(text),
@@ -149,7 +150,7 @@ export async function receivingStatus(env: Env) {
       last_sent_at: maybe(text),
       oldest_pending_seq: maybe(num),
     }),
-    `SELECT p.id, p.name, p.active, p.archived_at, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at, ctx.last_context_at,
+    `SELECT p.id, p.name, p.active,p.revision, p.archived_at, p.avatar, ${CONNECTION_STATE} AS connection_state, a.last_checked_at, ctx.last_context_at,
     (SELECT COUNT(*) FROM deliveries d INDEXED BY deliveries_pending WHERE d.recipient_id=p.id AND d.acked_at IS NULL) AS pending_count,
     ${RECENT_ACTIVITY},
     (SELECT d.message_seq FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL ORDER BY d.message_seq LIMIT 1) AS oldest_pending_seq
@@ -158,6 +159,10 @@ export async function receivingStatus(env: Env) {
     LEFT JOIN agent_context_activity ctx ON ctx.principal_id=p.id
     WHERE p.kind='agent' ORDER BY p.active DESC, p.created_at, p.id LIMIT 200`,
   );
+}
+
+export async function receivingStatus(env: Env) {
+  const results = receivingAgents(env);
   // Use the sequence already selected per agent. Several agents can share the same oldest message.
   const oldest = results.flatMap(({ oldest_pending_seq }) =>
     oldest_pending_seq === null ? [] : [oldest_pending_seq],

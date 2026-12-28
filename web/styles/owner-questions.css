@@ -9,7 +9,7 @@
 /* A row: the asker's message avatar, name, where and when it was asked, the question and the
    start of the thread, with Resolve on the right. */
 .waiting-item {
-  gap: var(--space-2);
+  gap: var(--message-gap);
 }
 .waiting-item[aria-busy='true'] {
   opacity: 0.7;
@@ -27,10 +27,13 @@
   line-height: var(--leading-normal);
 }
 .waiting-excerpt {
+  display: block;
   margin-top: var(--space-1);
   padding-left: var(--space-2);
   border-left: 2px solid var(--line-control);
-  -webkit-line-clamp: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
@@ -147,9 +150,6 @@
   }
 }
 @media (max-width: 720px) {
-  .waiting-item-open {
-    gap: var(--space-2-5);
-  }
   .waiting-item-open .waiting-item-heading {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

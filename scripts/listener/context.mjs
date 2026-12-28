@@ -10,6 +10,7 @@ import { dirname, join, resolve, delimiter } from 'node:path';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
+import { forwardWorkerStops, signalWorker } from './process.mjs';
 import { instanceApi } from '../shared/transport.mjs';
 import { conflictingOverrides, hasCredentials, readProfile } from '../shared/private-profile.mjs';
 import { readState, takeLock } from '../shared/private-state.mjs';
@@ -63,7 +64,7 @@ import { route } from '../shared/routes.mjs';
 /** @param {string} [value] */
 export function interval(value = '30m') {
   const m = /^(\d+)(s|m|h)$/.exec(value),
-    seconds = m ? Number(m[1]) * { s: 1, m: 60, h: 3600 }[m[2]] : NaN;
+    seconds = m ? Number(m[1]) * (m[2] === 'h' ? 3600 : m[2] === 'm' ? 60 : 1) : NaN;
   if (!Number.isSafeInteger(seconds) || seconds < 30 || seconds > 86400)
     throw new Error('Use an interval from 30s to 24h (default 30m).');
   return seconds;
@@ -98,6 +99,7 @@ export async function locked(path, work) {
 export async function processRun(argv, options) {
   const child = spawn(argv[0], argv.slice(1), {
     cwd: options.cwd,
+    detached: process.platform !== 'win32',
     env: options.env,
     // Provider diagnostics can contain credentials. Discard stderr at the source.
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -107,30 +109,52 @@ export async function processRun(argv, options) {
   const chunks = [];
   let bytes = 0;
   let timedOut = false;
+  // Descendants may inherit the pipes, even if the direct child has exited.
+  // After the grace period, stop waiting for inherited file descriptors.
+  function forceStop() {
+    signalWorker(child, 'SIGKILL');
+    child.stdin.destroy();
+    child.stdout.destroy();
+  }
   // Count raw bytes. Decode only once, since a character can span two writes.
   child.stdout.on('data', (chunk) => {
     bytes += chunk.length;
-    if (bytes > limit) child.kill('SIGKILL');
+    if (bytes > limit) forceStop();
     else chunks.push(chunk);
   });
   /** @type {NodeJS.Timeout | undefined} */ let killTimer;
   const timer = setTimeout(() => {
     timedOut = true;
-    child.kill('SIGTERM');
-    killTimer = setTimeout(() => child.kill('SIGKILL'), 5000).unref();
+    signalWorker(child, 'SIGTERM');
+    killTimer = setTimeout(forceStop, 5000).unref();
   }, options.timeout).unref();
+  let interrupted = false;
+  const stopForwarding = forwardWorkerStops((signal) => {
+    if (interrupted) return forceStop();
+    interrupted = true;
+    clearTimeout(timer);
+    if (killTimer) clearTimeout(killTimer);
+    signalWorker(child, signal);
+    // The local supervisor gives its workers three seconds to stop.
+    killTimer = setTimeout(forceStop, 2000).unref();
+  });
   child.stdin.on('error', () => {});
   child.stdin.end(options.input || '');
   try {
     const [code, signal] = await once(child, 'close').catch(() => {
       throw new Error('Runtime executable unavailable.');
     });
+    // A descendant with closed pipes can outlive its parent and ignore the
+    // graceful stop. Stop any remaining members of this invocation's group.
+    if ((interrupted || timedOut) && process.platform !== 'win32') signalWorker(child, 'SIGKILL');
+    if (interrupted) throw new Error('Runtime interrupted. Review pending work before restarting.');
     if (timedOut) throw new Error('Runtime timed out.');
     if (code !== 0 || bytes > limit) throw new Error('Runtime failed (' + (code ?? signal) + ').');
     return Buffer.concat(chunks).toString('utf8');
   } finally {
     clearTimeout(timer);
     clearTimeout(killTimer);
+    stopForwarding();
   }
 }
 
@@ -253,7 +277,9 @@ export async function identityState({ identity }, path) {
   const value = await readJSON(path);
   return value?.principal_id === identity.principal_id && value.url === identity.url ? value : null;
 }
-/** Validate both mailbox probes against the saved identity. */
+/** Validate both mailbox probes against the saved identity.
+ * @param {{agent:{id:string},pending:boolean,membership_cursor:string}} answer @param {string} principalId
+ */
 function checkedProbe(answer, principalId) {
   if (answer?.agent?.id !== principalId)
     throw new Error('Connection key does not match the saved profile identity.');

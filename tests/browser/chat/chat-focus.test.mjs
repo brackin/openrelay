@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { captureProof, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 import {
@@ -95,7 +96,8 @@ browserTest(
 
 browserTest(
   'a slow send does not steal focus from another control or a conversation visited afterward',
-  async ({ page, start }) => {
+  async ({ app, page, start }) => {
+    seedProjectChannel(app.database);
     await start();
     let request = await holdRequest(page, '**/api/v1/messages');
     await page.locator('#main-message').fill('Send while I use another control');
@@ -110,9 +112,9 @@ browserTest(
     await page.locator('#main-message').fill('Send while I change channels');
     await page.locator('#main-send').click();
     await request.requested;
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.locator('#main-composer').waitFor({ state: 'visible' });
-    await page.locator('#main-message').fill('Keep the Random draft');
+    await page.locator('#main-message').fill('Keep the Projects draft');
     const response = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
@@ -121,9 +123,9 @@ browserTest(
     request.release();
     await response;
     await page.waitForFunction(
-      () => document.querySelector('#main-message').value === 'Keep the Random draft',
+      () => document.querySelector('#main-message').value === 'Keep the Projects draft',
     );
-    assert.equal(await page.locator('#thread-title').innerText(), 'Random');
+    assert.equal(await page.locator('#thread-title').innerText(), 'Projects');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'main-message');
 
     await page.locator('#team-link').click();
@@ -132,7 +134,7 @@ browserTest(
     await page.locator('#main-message').fill('Send while I leave and return');
     await page.locator('#main-send').click();
     await request.requested;
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.locator('#main-composer').waitFor({ state: 'visible' });
     await page.locator('#team-link').click();
     await page.locator('#main-composer').waitFor({ state: 'visible' });

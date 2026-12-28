@@ -46,7 +46,7 @@
   align-items: center;
   gap: var(--space-2);
   margin: 0 0 var(--space-1);
-  padding: 0 var(--space-2-5);
+  padding: 0 var(--message-gap);
   color: var(--ink-secondary);
   font-size: var(--text-xs);
   font-weight: 600;
@@ -78,7 +78,7 @@
   gap: var(--space-3);
   width: 100%;
   min-height: var(--touch-target);
-  padding: var(--space-2-5);
+  padding: var(--space-2-5) var(--message-gap);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;

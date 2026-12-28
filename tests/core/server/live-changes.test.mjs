@@ -133,7 +133,7 @@ test('compact browser checks do not enroll Team or change activity, and notice m
   ]);
 });
 
-test('idle polls reuse the closed topic count and timestamp until a write or viewer change', async (t) => {
+test('idle polls reuse the durable topic revision until a write or viewer change', async (t) => {
   const f = await conversationFixture(t);
   const owner = await f.session();
   const other = await f.session(await f.identity('observer', 'human'));
@@ -145,7 +145,7 @@ test('idle polls reuse the closed topic count and timestamp until a write or vie
   };
   const get = t.mock.method(StatementSync.prototype, 'get');
   const scans = () =>
-    get.mock.calls.filter((call) => call.this.sourceSQL.includes('MAX(closed_at)')).length;
+    get.mock.calls.filter((call) => call.this.sourceSQL.includes("topics || ':'")).length;
   assert.equal(await poll(), '0:');
   assert.equal(await poll(), '0:');
   assert.equal(scans(), 1);
@@ -153,14 +153,14 @@ test('idle polls reuse the closed topic count and timestamp until a write or vie
     f.call('/topics/' + root.id + '/closed', { key: f.owner.key, method: 'PUT', body: { closed } });
   const closed = await close(true);
   assert.equal(closed.status, 200);
-  const cursor = '1:' + closed.data.closed_at;
+  const cursor = '1:';
   assert.equal(await poll(), cursor);
   assert.equal(await poll(), cursor);
   assert.equal(scans(), 2);
   assert.equal(await poll(other), cursor);
   assert.equal(scans(), 3);
   await expectStatus(200, close(false));
-  assert.equal(await poll(other), '0:');
+  assert.equal(await poll(other), '2:');
 });
 
 test('browser counters preserve SQLite integers and report unavailable storage instead of false empty state', async (t) => {

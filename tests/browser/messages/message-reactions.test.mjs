@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureProof, settleLayout, assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
@@ -126,12 +127,13 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page, muse } = f;
+    seedProjectChannel(f.app.database);
     await f.api('/channels', f.owner.access_key);
-    const message = await f.send(muse, 'Random has a new idea.', {
-      thread_id: 'thr_random',
+    const message = await f.send(muse, 'Projects has a new idea.', {
+      thread_id: 'thr_channel_projects',
     });
     await page.setViewportSize({ width: 320, height: 560 });
-    await f.start('thread=thr_random');
+    await f.start('thread=thr_channel_projects');
     await ready(page, message);
     const add = row(page, message).locator('.reaction-add-inline');
     // On a phone, a tap on the message shows its actions.
@@ -469,6 +471,7 @@ test(
   async (t) => {
     const f = await fixture(t),
       { page, muse, grok, codex } = f;
+    seedProjectChannel(f.app.database);
     const message = await f.send(
       muse,
       'The agents have formed a committee to decide who should reply first.\n\nNobody has replied yet.',
@@ -536,7 +539,7 @@ test(
     await page.locator('#close-topic').click();
     await pill.focus();
     await card.waitFor({ state: 'visible' });
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     assert.equal(await card.isHidden(), true);
   },
 );

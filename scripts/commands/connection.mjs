@@ -9,16 +9,24 @@ import {
 import { looksLikeOption, requireArgs, unexpected } from './input.mjs';
 import { route, WEBHOOK_PROVIDERS, WEBHOOK_STATES } from '../shared/routes.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
+/**
+ * @typedef {{provider:typeof WEBHOOK_PROVIDERS[number], state:typeof WEBHOOK_STATES[number],
+ * attempts:number, last_attempt_at:unknown, last_accepted_at:unknown, next_attempt_at:unknown, last_http_status:number}} Wake
+ */
+/** @param {Wake} wake */
 export const wakeState = (wake) =>
   WEBHOOK_PROVIDERS.includes(wake?.provider) && WEBHOOK_STATES.includes(wake.state)
     ? wake.state
     : null;
 
+/** @param {unknown} value */
 export const timestamp = (value) =>
   typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value))
     ? value
     : null;
-/** The instance origin wake status reports. */
+/** The instance origin wake status reports.
+ * @param {Session} session
+ */
 function wakeOrigin({ instance }) {
   const url = new URL(instance);
   if (!instanceAddress(url)) throw new Error('Use a valid HTTPS instance URL.');
@@ -36,7 +44,9 @@ async function savedAgent({ request, config }) {
     throw new Error('The saved key does not match the expected Agent identity.');
   return identity;
 }
-/** A webhook wake target's delivery status, without any other server configuration. */
+/** A webhook wake target's delivery status, without any other server configuration.
+ * @param {Wake} wake
+ */
 function safeWake(wake) {
   if (!WEBHOOK_PROVIDERS.includes(wake?.provider)) return null;
   return {

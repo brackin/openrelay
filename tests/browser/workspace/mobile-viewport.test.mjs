@@ -317,6 +317,38 @@ test('a long owner question leaves the reply and Resolve controls reachable', as
   await assertVisible(page, '#close-topic');
 });
 
+test('the search input and results stay reachable above a panned keyboard', async (t) => {
+  const { page } = await phone(t);
+  await page.locator('#open-nav').tap();
+  await page.locator('#open-search').tap();
+  const input = page.locator('#search-input');
+  await input.fill('launch');
+  await page.locator('.search-result').first().waitFor();
+  for (const [size, height, top] of [
+    [folded, 260, 52],
+    [short, 170, 78],
+    [wide, 288, 98],
+    [open, 450, 0],
+    [wide, wide[1], 0],
+  ]) {
+    await resize(page, size);
+    await keyboard(page, height, top);
+    await assertVisible(page, '#search-input');
+    await assertVisible(page, '#search-close');
+    const rect = await page.locator('#search-dialog').boundingBox();
+    assert.ok(
+      rect.y >= top - 1 && rect.y + rect.height <= top + height + 1,
+      'search dialog above keyboard at ' + size,
+    );
+    await page.locator('.search-result').last().scrollIntoViewIfNeeded();
+    await assertVisible(page, '.search-results li:last-child .search-result');
+    await assertVisible(page, '#search-input');
+    await keyboard(page);
+  }
+  await page.locator('#search-close').tap();
+  await page.locator('#search-dialog').waitFor({ state: 'hidden' });
+});
+
 test('task editing scrolls within the space above the keyboard on both displays', async (t) => {
   const { page } = await phone(t);
   await page.locator('#open-nav').tap();
@@ -350,6 +382,32 @@ test('task editing scrolls within the space above the keyboard on both displays'
   await form.waitFor({ state: 'hidden' });
 });
 
+test('a keyboard over the drawer or rail leaves the full menu scrollable', async (t) => {
+  const { page } = await phone(t);
+  await page.locator('#open-nav').tap();
+  for (const [size, height] of [
+    [[390, 744], 400],
+    [[390, 744], 260],
+    [short, 160],
+    [wide, 260],
+    [[1024, 768], 240],
+  ]) {
+    await resize(page, size);
+    await keyboard(page, height, 52);
+    // Playwright can scroll even an overflow:hidden parent. Require a user-scrollable rail.
+    assert.match(
+      await page.locator('#sidebar').evaluate((node) => getComputedStyle(node).overflowY),
+      /^(auto|scroll)$/,
+    );
+    for (const selector of ['#team-link', '#logout', '#tasks-link']) {
+      await page.locator(selector).scrollIntoViewIfNeeded();
+      await assertVisible(page, selector);
+    }
+    await keyboard(page);
+    await assertVisible(page, '#logout');
+  }
+});
+
 test('the short landscape menu fits workspace actions, channels and sign out', async (t) => {
   const { page } = await phone(t);
   await page.locator('#open-nav').tap();
@@ -373,4 +431,74 @@ test('the short landscape menu fits workspace actions, channels and sign out', a
   await resize(page, short);
   await page.locator('#dm-list .thread-item').first().tap();
   await assertVisible(page, '#main-message');
+});
+
+test('channel and Settings forms keep fields and actions reachable above the keyboard', async (t) => {
+  const { page } = await phone(t);
+  async function check(dialog, field, action) {
+    for (const [size, height, top] of [
+      [folded, 260, 52],
+      [short, 170, 78],
+    ]) {
+      await resize(page, size);
+      await page.locator(field).tap();
+      await keyboard(page, height, top);
+      await assertVisible(page, dialog);
+      // Opening the keyboard must reveal the field before typing or manually scrolling.
+      await assertVisible(page, field);
+      await page.locator(action).evaluate((node) => node.scrollIntoView({ block: 'center' }));
+      // A repeated viewport event must leave the manually scrolled action reachable.
+      await keyboard(page, height, top);
+      await assertVisible(page, action);
+      await keyboard(page);
+    }
+  }
+
+  await page.locator('#open-nav').tap();
+  await page.locator('#new-channel').tap();
+  await page.locator('#channel-name').fill('Research');
+  await check('#channel-dialog', '#channel-name', '#channel-submit');
+  await page.locator('#channel-cancel').tap();
+
+  await page.goto(new URL('/agents.html', page.url()).href);
+  await page.locator('.agent-name-button').first().tap();
+  await page.locator('#agent-instructions summary').tap();
+  await page.locator('#role-text').fill('Review project notes.');
+  await check('#agent-dialog', '#role-text', '#role-save');
+  await page.locator('#role-text').fill('');
+  await page.locator('#agent-detail-close').tap();
+
+  await page.locator('#access-tab').tap();
+  await page.locator('#edit-account').tap();
+  await check('#modal', '#field-name', '#modal-submit');
+});
+
+test('the phone chat list opens on the selected conversation and keeps a reading position and draft', async (t) => {
+  const { page } = await phone(t);
+  await resize(page, [390, 744]);
+  await page.locator('#main-message').fill('Still writing in Team');
+  const pane = page.locator('#message-scroll');
+  const top = await pane.evaluate((node) => (node.scrollTop = 90));
+  await page.locator('#open-nav').tap();
+  await page.locator('#team-link').tap();
+  await waitForAppIdle(page);
+  assert.equal(await pane.evaluate((node) => node.scrollTop), top);
+  assert.equal(await page.locator('#main-message').inputValue(), 'Still writing in Team');
+
+  await page.locator('#open-nav').tap();
+  await page.locator('#dm-list .thread-item').first().tap();
+  await page.locator('#main-message').fill('Private draft');
+  await keyboard(page, 220, 52);
+  await page.locator('#open-nav').press('Enter');
+  const current = '#dm-list .thread-item.selected';
+  await page.locator(current).waitFor();
+  assert.ok(await page.locator(current).evaluate((row) => row === document.activeElement));
+  await assertVisible(page, current);
+  await page.keyboard.press('Escape');
+  await keyboard(page);
+  assert.equal(await page.locator('#main-message').inputValue(), 'Private draft');
+  await page.locator('#open-nav').tap();
+  await page.locator('#team-link').tap();
+  await waitForAppIdle(page);
+  assert.equal(await page.locator('#main-message').inputValue(), 'Still writing in Team');
 });

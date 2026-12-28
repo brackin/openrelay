@@ -2,6 +2,7 @@
 // One explicit test per agent. Reuse the same send key until the server confirms
 // the DM. Only the selected test can update the dialog. No background sends.
 import { $ } from '../shared/dom.js';
+import { confirmedText } from '../messages/send-receipt.js';
 import { agentWake } from './wake-status.js';
 import { rejected, unauthorized } from '../shared/api-client.js';
 import { testMessage as message, testInstructions } from './agent-handoff.js';
@@ -43,10 +44,15 @@ function status(title, detail) {
   $('#test-status').textContent = detail;
 }
 
+/** @import { Agent, MessageReceipts, TopicStatus } from '../types.js' */
+/** @import { Api, ApiError } from '../shared/api-client.js' */
+
 // A DM has two participants. Match the author to the exact root, even when
 // the host replies before acknowledging or posts an unrelated message.
+/** @param {Api} api @param {string} id @param {Required<Attempt>} attempt */
 async function readStatus(api, id, attempt) {
   const root = encodeURIComponent(attempt.message);
+  /** @type {[MessageReceipts,{items:TopicStatus[]}]} */
   const [receipt, topics] = await Promise.all([
     api('/messages/' + root + '/receipts'),
     api('/threads/' + encodeURIComponent(attempt.thread) + '/topics/status?message_ids=' + root),
@@ -83,7 +89,7 @@ const pickup = {
 };
 
 /**
- * @typedef {{id: string, name: string}} Target
+ * @typedef {Agent} Target
  * @typedef {{key: string, message?: string, thread?: string}} Attempt
  */
 export class AgentTest {
@@ -167,6 +173,7 @@ export class AgentTest {
     this.sending.clear();
   }
 
+  /** @param {boolean} value */
   answered(value) {
     this.panel.classList.toggle('answered', value);
     $('#test-customize').hidden = $('#test-another').hidden = !value;
@@ -199,10 +206,11 @@ export class AgentTest {
   }
 
   // Observe only the visible test. Settings takes over after the initial burst.
+  /** @param {Attempt|undefined} attempt @returns {attempt is Required<Attempt>} */
   canInspect(attempt) {
     return (
-      attempt?.message &&
-      attempt.thread &&
+      !!attempt?.message &&
+      !!attempt.thread &&
       !this.panel.hidden &&
       !this.check.disabled &&
       !this.check.hidden
@@ -229,6 +237,7 @@ export class AgentTest {
       }
     }
   }
+  /** @param {number} view */
   schedule(view) {
     if (this.check.hidden || Date.now() >= this.fastUntil) return;
     this.timer = window.setTimeout(() => {
@@ -236,10 +245,11 @@ export class AgentTest {
     }, 3000);
   }
 
+  /** @param {string} name @param {Attempt|undefined} attempt */
   confirmSend(name, attempt) {
     const { check, open, sending, send, cancel } = this;
     check.hidden = open.hidden = true;
-    if (sending.has(attempt)) {
+    if (attempt && sending.has(attempt)) {
       status('Sending…', 'Waiting for confirmation.');
       send.hidden = true;
       cancel.textContent = 'Close';
@@ -301,6 +311,7 @@ export class AgentTest {
       this.sendFailed(error, id, attempt);
     }
   }
+  /** @param {ApiError} error @param {string} id @param {Attempt} attempt */
   sendFailed(error, id, attempt) {
     const { attempts } = this;
     if (attempts.get(id) !== attempt) return;
@@ -310,6 +321,7 @@ export class AgentTest {
     this.show();
     if (rejected(error)) status('Couldn’t send the test', error.message);
   }
+  /** @param {string} id @param {Attempt} attempt */
   async post(id, attempt) {
     const result = await this.options.api('/messages', {
       method: 'POST',
@@ -317,9 +329,13 @@ export class AgentTest {
       data: { to: [id], type: 'text', content: message },
     });
     if (this.attempts.get(id) !== attempt) return;
-    if (!result.message?.id || !result.message.thread_id) throw new Error('Missing message ID');
-    attempt.message = result.message.id;
-    attempt.thread = result.message.thread_id;
+    const saved = confirmedText(result.message, {
+      sender: this.owner,
+      key: attempt.key,
+      content: message,
+    });
+    attempt.message = saved.id;
+    attempt.thread = saved.thread_id;
     this.persist();
     if (!this.panel.hidden && this.target?.id === id) this.show();
     this.options.onChange();

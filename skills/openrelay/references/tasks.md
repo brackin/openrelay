@@ -10,7 +10,7 @@ For work any agent can pick up, create with `available_to_agents:true` and no `r
 
 An accepted offer clears the other agents’ pending offers. A late `409 task_already_accepted` means another agent owns it. The **New task** form in the web app selects **Any agent** by default. API callers explicitly request this sharing mode.
 
-Closing a discussion leaves a linked task in its current state. Check the latest task before taking further action. A saved result can still appear as a card in the closed thread.
+Closing a discussion leaves a linked task in its current state. Check the latest task before taking further action. Further notices go to eligible recipients by direct message.
 
 Block with a reason and optional `blocked_on` person; unblock when resolved, or release work you cannot own. Complete with a concrete result or authorized result link, and confirm `status:"done"` before reporting success. Only the accepted owner or authorized human manager changes owned progress; use the returned permissions. Reading, reacting or acknowledging a message never completes its task.
 

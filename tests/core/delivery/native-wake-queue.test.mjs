@@ -87,11 +87,15 @@ async function fixture(t, { path = ':memory:', fetcher } = {}) {
     NATIVE_WAKE: wake,
     ASSETS: { fetch: () => new Response('', { status: 404 }) },
   };
-  const api = async (path, { key = 'key-owner', cookie, method = 'GET', body, origin } = {}) => {
+  const api = async (
+    path,
+    { key = 'key-owner', cookie, method = 'GET', body, origin, headers } = {},
+  ) => {
     const response = await worker.fetch(
       new Request('https://fixture.example/api/v1' + path, {
         method,
         headers: {
+          ...headers,
           ...(key ? { Authorization: 'Bearer ' + key } : {}),
           ...(cookie ? { Cookie: cookie } : {}),
           ...(origin ? { Origin: origin } : {}),
@@ -106,6 +110,24 @@ async function fixture(t, { path = ':memory:', fetcher } = {}) {
   const expectApi = expectStatusFor(api);
   return { db, wake, calls, send, row, advance, due, api, expectApi, env, clock: () => stamp };
 }
+
+test('a stale disconnect or manual retry cannot mutate a replacement wake target', async (t) => {
+  const f = await fixture(t);
+  const path = '/agents/a/native-wake';
+  const first = await f.api(path, { method: 'PUT', body: target, headers: { 'If-Match': '0' } });
+  assert.equal(first.status, 200);
+  assert.ok(first.data.revision);
+  const headers = { 'If-Match': first.data.revision };
+  const replacement = await f.api(path, { method: 'PUT', body: claude, headers });
+  assert.equal(replacement.status, 200);
+  assert.notEqual(first.data.revision, replacement.data.revision);
+  await f.send();
+  const before = f.row();
+  assert.equal((await f.api(path + '/retry', { method: 'POST', headers })).status, 409);
+  assert.equal((await f.api(path, { method: 'DELETE', headers })).status, 409);
+  assert.deepEqual(f.row(), before);
+  assert.equal((await f.api(path)).data.revision, replacement.data.revision);
+});
 
 test('wake intents commit atomically; quiet Team updates and unconfigured agents never cause outbound calls', async (t) => {
   const f = await fixture(t);
@@ -1074,4 +1096,67 @@ test('stopping the server during a wake does not use up an attempt or change its
   assert.equal(stopped.attempts, 4, 'the fifth attempt is still available');
   assert.equal(stopped.event_id, events[0]);
   assert.ok(stopped.next_attempt_at <= f.clock() + 2000, 'only the cooldown delays the retry');
+});
+
+test('repeated settings preserve an accepted batch and uncertain HTTP retries keep identical bytes', async (t) => {
+  const calls = [];
+  const f = await fixture(t, {
+    fetcher: async (_url, options) => {
+      calls.push(options);
+      if (calls.length === 1) throw Error('response dropped');
+      return new Response('', { status: 200 });
+    },
+  });
+  await f.wake.configure('a', target);
+  const seq = await f.send();
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE message_seq=?").run(seq);
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].body, calls[1].body);
+  await f.wake.configure('a', { ...target });
+  assert.equal(f.row().state, 'accepted');
+  await f.due();
+  await f.wake.runOnce();
+  assert.equal(calls.length, 2);
+});
+test('a lost routine response requires reconciliation before another fire', async (t) => {
+  let calls = 0;
+  const f = await fixture(t, {
+    fetcher: async () => {
+      calls++;
+      throw Error('lost');
+    },
+  });
+  await f.wake.configure('a', claude);
+  await f.send();
+  await f.due();
+  await f.wake.runOnce();
+  f.advance(600000);
+  await f.wake.runOnce();
+  assert.equal(calls, 1);
+  assert.equal(f.row().state, 'failed');
+});
+
+test('ongoing accepted wakes do not hide old work or repeatedly alert on it', async (t) => {
+  const f = await fixture(t);
+  const warnings = t.mock.method(console, 'warn', () => {});
+  await f.wake.configure('a', target);
+  for (let i = 0; i < 9; i++) {
+    await f.send();
+    f.advance(60000);
+    await f.wake.runOnce();
+  }
+  assert.equal(f.calls.length, 9);
+  assert.equal((await f.wake.status('a')).stalled, true);
+  assert.equal(
+    warnings.mock.calls.filter((c) => JSON.parse(c.arguments[0]).code === 'wake_unhandled').length,
+    1,
+  );
+  f.db.prepare("UPDATE deliveries SET acked_at='handled' WHERE recipient_id='a'").run();
+  await f.send({ wakeRequested: 0 });
+  assert.equal((await f.wake.status('a')).stalled, false);
 });

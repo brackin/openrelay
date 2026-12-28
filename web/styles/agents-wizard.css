@@ -20,7 +20,7 @@
   padding: 0;
   margin: 0;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
 }
 .setup-track li {
@@ -69,65 +69,51 @@
   font-weight: 500;
   margin: 0 0 var(--space-3);
 }
-.host-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2-5);
+/* Name, connection method and next step share one selectable row. */
+.host-list {
   margin-bottom: var(--space-4);
+  border-block: 1px solid var(--line-soft);
 }
-.host-grid button {
+.host-list button {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  background: var(--surface);
-  padding: var(--space-3-5);
-  border: 1px solid var(--line-control);
-  border-radius: var(--radius-card);
+  width: 100%;
+  min-height: 50px;
+  padding: var(--space-2-5) 0;
+  background: transparent;
+  border: 0;
   text-align: left;
   font-weight: 500;
-  transition:
-    border-color var(--motion-fast),
-    background-color var(--motion-fast);
 }
-.host-grid button:hover {
-  background: var(--accent-tint);
-  border-color: var(--accent-line);
+.host-list button + button {
+  border-top: 1px solid var(--line-soft);
 }
-.host-grid button:active {
-  box-shadow: var(--control-pressed);
+.host-list button:hover {
+  background: var(--wash-soft);
 }
-.host-grid small {
-  display: block;
+.host-list button:active {
+  background: var(--wash);
+}
+.host-list span {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+.host-list small {
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 400;
-  margin-top: var(--space-1);
 }
 .host-icon {
-  width: var(--space-9);
-  height: var(--space-9);
-  border-radius: var(--radius-card);
-  padding: var(--space-2);
-  color: var(--accent);
-  background: var(--accent-soft);
-  stroke-width: 1.8;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-soft);
+  stroke-width: 1.7;
   flex: none;
-}
-.host-icon.peach {
-  color: var(--avatar-peach-ink);
-  background: var(--avatar-peach);
-}
-.host-icon.green {
-  color: var(--avatar-green-ink);
-  background: var(--avatar-green);
-}
-.host-icon.violet {
-  color: var(--agent-ink);
-  background: var(--agent-soft);
-}
-.host-icon.stone {
-  color: var(--ink);
-  background: var(--wash);
 }
 #setup-notice:not(:empty) {
   margin-bottom: var(--space-3);
@@ -167,19 +153,8 @@
   }
 }
 @media (max-width: 510px) {
-  .host-grid button {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: var(--space-3);
-    gap: var(--space-2);
-  }
-  .host-icon {
-    width: var(--space-8);
-    height: var(--space-8);
-    padding: var(--space-1-5);
-  }
-  .host-grid {
-    gap: var(--space-2);
+  .host-list span {
+    display: grid;
   }
   #connect-dialog .dialog-heading {
     position: relative;
@@ -409,10 +384,6 @@
 }
 .profile-save {
   margin-top: var(--space-4);
-}
-#agent-dialog {
-  width: min(544px, calc(100vw - 32px));
-  scroll-padding-top: 86px;
 }
 .setup-host-steps {
   margin: var(--space-2) 0 var(--space-3);

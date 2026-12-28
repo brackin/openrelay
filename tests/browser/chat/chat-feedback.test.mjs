@@ -84,7 +84,24 @@ browserTest(
   async (f) => {
     const { page } = f;
     const root = await f.send(f.muse, 'Reply here too');
+    // Opening Team marks the root seen, then refreshes its unread summary.
+    // A gap between those requests can look idle on a busy browser worker.
+    const rootSeen = page.waitForResponse(async (response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === '/api/v1/browser/unread' &&
+        url.searchParams.get('message_ids') === root.id &&
+        !(await response.json()).unread_message_ids.includes(root.id)
+      );
+    });
+    // The preview timer starts in the renderer, before the test driver sees
+    // the held POST. Keep that delay independent of browser worker load.
+    const now = Date.now();
+    await page.clock.install({ time: new Date(now) });
+    await page.clock.pauseAt(new Date(now + 5000));
     await f.start();
+    await rootSeen;
+    await waitForAppIdle(page);
     const metadata = [];
     page.on('request', (request) => {
       const url = new URL(request.url());
@@ -95,6 +112,9 @@ browserTest(
         await openTopic(f, root);
         await waitForAppIdle(page);
       }
+      // Flush deferred navigation work before measuring the preview alone.
+      await page.clock.fastForward(1000);
+      await waitForAppIdle(page);
       metadata.length = 0;
       const held = await holdRequest(page, '**/api/v1/messages');
       const content = `A provisional ${prefix} message`,
@@ -105,14 +125,15 @@ browserTest(
         await held.requested;
         const pending = page.locator(`${scope} .message.is-pending`);
         await pending.waitFor();
-        const shownAt = Date.now();
         assert.equal(await pending.locator('.message-text').innerText(), content);
         // The preview shows at once at 70%, and says "Sending…" only once the send is slow.
         assert.equal(await pending.evaluate((row) => getComputedStyle(row).opacity), '0.7');
         assert.doesNotMatch(await pending.innerText(), /Sending/);
         assert.equal(await pending.locator('.message-send-status').isHidden(), true);
+        await page.clock.fastForward(799);
+        assert.doesNotMatch(await pending.innerText(), /Sending/);
+        await page.clock.fastForward(1);
         await pending.locator('.message-send-state', { hasText: 'Sending…' }).waitFor();
-        assert.ok(Date.now() - shownAt >= 650, 'Sending… waits about 800ms');
         assert.equal(await pending.locator('.message-send-status').isHidden(), true);
         assert.equal(await pending.getAttribute('data-message'), null);
         assert.equal(await pending.locator('[data-receipt-message]').count(), 0);
@@ -132,6 +153,7 @@ browserTest(
           prefix,
         );
         assert.equal(await savedCount(f, content), 1);
+        await page.clock.fastForward(1000);
         await waitForAppIdle(page);
         for (const path of ['/receipts', '/reactions', '/browser/unread'])
           assert.ok(

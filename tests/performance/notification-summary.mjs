@@ -1,16 +1,18 @@
 // In-memory browser notification requests, including old pages and quiet history.
+import { seedProjectChannel } from '../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { conversationFixture } from '../helpers/conversation-api.mjs';
 
 async function seed(messages) {
   const { db, call, session, b } = await conversationFixture({ after() {} });
+  seedProjectChannel(db);
   const browser = { key: null, headers: { Cookie: await session() } };
   assert.equal((await call('/team?metadata_only=1', browser)).status, 200);
   // The final rows are a legacy self-delivery, a quiet delivery and a message from a disabled agent.
   db.exec(`
     WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<${messages})
     INSERT INTO messages(id,thread_id,sender_id,type,content,idempotency_key,request_hash,created_at)
-      SELECT 'm'||i,CASE WHEN i%10<6 THEN 'thr_team' ELSE 'thr_random' END,p.id,'text',
+      SELECT 'm'||i,CASE WHEN i%10<6 THEN 'thr_team' ELSE 'thr_channel_projects' END,p.id,'text',
         json_quote(printf('Example %256d',i)),i,'fixture','2024-09-01T12:00:00.000Z'
       FROM numbers JOIN principals p ON p.rowid=1+i%4;
     UPDATE threads SET message_count=(SELECT COUNT(*) FROM messages WHERE thread_id=threads.id),

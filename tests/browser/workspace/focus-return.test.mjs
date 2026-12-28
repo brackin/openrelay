@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { browserTest, waitForAppIdle } from '../../helpers/native-browser.mjs';
 
 // Controls that are disabled, hidden or redrawn while they work must not drop keyboard focus.
@@ -130,12 +131,41 @@ browserTest(
   'choosing a view in the phone drawer moves focus to its menu button',
   { timeout: 60000 },
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page } = f;
     await f.start();
     await page.setViewportSize({ width: 390, height: 844 });
     await press(page.locator('#open-nav'));
-    await press(page.locator('#random-link'));
-    await page.locator('#thread-title', { hasText: 'Random' }).waitFor();
+    await press(page.locator('#custom-channels [data-id="thr_channel_projects"]'));
+    await page.locator('#thread-title', { hasText: 'Projects' }).waitFor();
     await focused(page, '#open-nav');
+  },
+);
+
+browserTest(
+  'Escape closes the innermost phone control before the drawer',
+  async ({ page, start }) => {
+    await page.setViewportSize({ width: 390, height: 744 });
+    await start();
+    await press(page.locator('#open-nav'));
+    await focused(page, '#team-link');
+    await page.locator('#team-link').dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+    await focused(page, '#team-link');
+    await press(page.locator('#open-search'));
+    await focused(page, '#search-input');
+    await page.keyboard.press('Escape');
+    await focused(page, '#open-search');
+    await press(page.locator('#new-dm'));
+    await focused(page, '#dm-person');
+    await page.keyboard.press('Escape');
+    await focused(page, '#new-dm');
+    await page.keyboard.press('Escape');
+    await focused(page, '#open-nav');
+
+    await press(page.locator('#open-nav'));
+    await press(page.locator('#tasks-link'));
+    await press(page.locator('#tasks-open-nav'));
+    await page.keyboard.press('Escape');
+    await focused(page, '#tasks-open-nav');
   },
 );

@@ -1,5 +1,5 @@
 // @ts-check
-// Durable delivery after a subscription is verified. Retry the exact event bytes until
+// Signed verification requests and durable inbox notifications. Retry the exact event bytes until
 // accepted or retired, and check authorization again before recording a response.
 import { randomUUID } from 'node:crypto';
 import { EVENT, signedHeaders } from './mcp-event-protocol.mjs';
@@ -51,7 +51,6 @@ function newEvent(latest, count) {
   return { eventId, eventBody };
 }
 
-const STALLED_AFTER = 300000;
 /**
  * @param {QueueRow} row
  * @param {{ authorized: boolean, active: boolean, pending: number }} view
@@ -64,6 +63,35 @@ function subscriptionState(row, { authorized, active, pending }) {
 }
 
 export class McpEventDelivery extends Outbox {
+  /**
+   * Verification POSTs a challenge signed with the new secret only, and reads the echo. The
+   * fetcher applies the time limit; the controller lets close() stop it.
+   * @param {{ id: string, url: string, secret: string }} subscription @param {string} body @param {string} eventId
+   */
+  async requestVerification(subscription, body, eventId) {
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    try {
+      return await this.fetcher(subscription.url, {
+        method: 'POST',
+        redirect: 'error',
+        signal: controller.signal,
+        headers: signedHeaders(
+          {
+            id: eventId,
+            subscriptionId: subscription.id,
+            secret: subscription.secret,
+            previous: null,
+            body,
+          },
+          this.clock(),
+        ),
+        body,
+      });
+    } finally {
+      this.controllers.delete(controller);
+    }
+  }
   /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
   constructor(database, options = {}) {
     super(database, transport, options);
@@ -113,6 +141,34 @@ export class McpEventDelivery extends Outbox {
         'UPDATE mcp_event_subscriptions SET previous_secret=NULL,previous_secret_until=NULL WHERE previous_secret_until<=?',
       )
       .run(stamp);
+  }
+  /** @type {Set<string>} */
+  stoppedSubscriptions = new Set();
+  /** Expiration can happen after the final accepted event, with no further dispatch.
+   * @param {number} stamp */
+  checkHealth(stamp) {
+    const current = new Set();
+    const rows = this.db
+      .prepare(`SELECT id,principal_id,binding_kind,binding_id,origin,expires_at
+      FROM mcp_event_subscriptions s WHERE EXISTS(SELECT 1 FROM deliveries
+        WHERE recipient_id=s.principal_id AND acked_at IS NULL AND wake_requested=1)`)
+      .all();
+    for (const row of rows) {
+      const reason = this.ended(row, stamp);
+      if (!reason) continue;
+      const id = String(row.id);
+      current.add(id);
+      if (!this.stoppedSubscriptions.has(id))
+        console.warn(
+          JSON.stringify({
+            code: 'wake_delivery_stopped',
+            transport: this.transport.table,
+            principal_id: row.principal_id,
+            reason,
+          }),
+        );
+    }
+    this.stoppedSubscriptions = current;
   }
   /** @param {string} id */
   async dispatch(id) {
@@ -212,6 +268,14 @@ export class McpEventDelivery extends Outbox {
    * @returns {string}
    */
   leaseAttempt(row, { batchSeq, eventId, eventBody }, stamp) {
+    if (row.event_id === eventId)
+      console.warn(
+        JSON.stringify({
+          code: 'wake_redelivery',
+          principal_id: row.principal_id,
+          attempt: row.attempts + 1,
+        }),
+      );
     const lease = randomUUID();
     tx(this.db, () => {
       this.db
@@ -296,10 +360,7 @@ export class McpEventDelivery extends Outbox {
       last_accepted_at: iso(row.last_accepted_at),
       last_http_status: row.last_http_status ?? null,
       next_attempt_at: active && pending ? iso(row.next_attempt_at) : null,
-      stalled:
-        state === 'accepted' &&
-        row.last_accepted_at != null &&
-        row.last_accepted_at + STALLED_AFTER <= stamp,
+      stalled: active && pending > 0 && this.stalled(row.principal_id, stamp),
       attempts: row.attempts ?? 0,
     };
   }

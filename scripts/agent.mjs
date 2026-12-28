@@ -95,9 +95,22 @@ const commands = new Map(
       const { flags, query } = mailboxOptions(args);
       if (flags.length !== 1 || flags[0] !== '--once')
         throw new Error('Use summary --once [--attention-only].');
-      return summary(session, query);
+      return summary(session, query, withUpdateNotice);
     },
     listen: () => automation(args, { cli: process.argv[1] }),
+    async claim() {
+      if (args.length < 2 || args.length > 4 || !/^\d+$/.test(args[2] ?? '0'))
+        throw Error(
+          'Use claim MESSAGE_ID ATTEMPT_UUID [REVISION [claim|resume|release|quiet|confirm]].',
+        );
+      return request(route('claim_delivery'), {
+        body: {
+          action: args[3],
+          attempt: args[1],
+          messages: [{ message_id: args[0], revision: Number(args[2] ?? 0) }],
+        },
+      });
+    },
     async probe() {
       const { flags, query } = mailboxOptions(args);
       if (flags.length) throw new Error('Use probe [--attention-only].');

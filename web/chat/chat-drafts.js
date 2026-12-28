@@ -4,6 +4,7 @@
 // session expiry keeps them. Sign-out clears them through draft-store.js.
 /** @import { Draft } from '../types.js' */
 /** @import { ChatState, PaneName } from './chat-state.js' */
+import { retryKey } from '../shared/api-client.js';
 import { PANES } from './chat-state.js';
 import { clearDraftGroups, draftGroupPrefix } from './draft-store.js';
 
@@ -77,25 +78,89 @@ export function saveDrafts(state, edited = null) {
   if (!state.me) return;
   try {
     const groups = state.draftGroups;
-    if (!groups) return saveArray(state);
+    if (!groups) {
+      saveArray(state);
+      return true;
+    }
     // Retry any unsaved change even if the user has since switched composers.
     saveGroups(state, groups.saved, groups.retry ? null : edited);
     groups.retry = false;
+    return true;
   } catch {
     // Drafts remain in this open page if browser storage is unavailable.
     if (state.draftGroups) state.draftGroups.retry = true;
+    return false;
   }
 }
-// Keeps one stored draft that has text and a target list.
+/** @param {unknown} ids */
+const idList = (ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string' && id);
+
+/** Keep the exact parent of an uncertain nested reply from older versions.
+ * @param {string} key @param {Draft & {replyTo?:string}} value @param {import('../types.js').NewMessage} data */
+function sameDestination(key, value, data) {
+  if (key.startsWith('thread:')) return key === 'thread:' + data.thread_id && !data.reply_to;
+  const root = key.split(':')[1];
+  return key.startsWith('topic:') && data.reply_to === (value.anchor?.id || value.replyTo || root);
+}
+
+/** @param {Draft} draft @param {import('../types.js').NewMessage} data */
+function validAudience({ targets, manual }, data) {
+  if (data.mentions !== undefined)
+    return (
+      !data.notify &&
+      targets.length > 0 &&
+      JSON.stringify(data.mentions) === JSON.stringify(targets)
+    );
+  if (data.notify === 'all' && targets.length === 1 && targets[0] === 'all') return true;
+  return !manual && !targets.length && data.notify === (data.reply_to ? 'reply' : 'all');
+}
+
+/** @param {Draft} value */
+function restoreAnchor(value) {
+  const { anchor } = value;
+  if (!anchor) return;
+  if (typeof anchor.id !== 'string' || !anchor.id || typeof anchor.sender_id !== 'string') {
+    delete value.anchor;
+  } else if (anchor.mentions === undefined || idList(anchor.mentions)) return;
+  else {
+    delete anchor.mentions;
+    anchor.requires_recipients = true;
+  }
+  value.manual = true;
+  requireReview(value);
+}
+
+/** @param {string} key @param {Draft} value */
+function canRetry(key, value) {
+  const { attempt } = value,
+    data = attempt?.data;
+  if (!data || !retryKey(attempt.key, 128) || data.type !== 'text' || data.content !== value.text)
+    return false;
+  if (data.expected_recipients !== undefined && !idList(data.expected_recipients)) return false;
+  return !!data.thread_id && validAudience(value, data) && sameDestination(key, value, data);
+}
+
+/** A broken request must not be sent as a new one. Keep its text editable for review.
+ * @param {Draft} value */
+function requireReview(value) {
+  value.attempt = null;
+  value.needsReview = true;
+}
+
 /** @param {ChatState} state @param {unknown} key @param {any} value */
 function keepDraft(state, key, value) {
-  if (
-    typeof key !== 'string' ||
-    !value ||
-    typeof value.text !== 'string' ||
-    !Array.isArray(value.targets)
-  )
-    return;
+  if (typeof key !== 'string' || typeof value?.text !== 'string') return;
+  restoreAnchor(value);
+  if (!idList(value.targets)) {
+    value.targets = [];
+    value.manual = true;
+    requireReview(value);
+  }
+  if (value.expected !== undefined && !idList(value.expected)) {
+    delete value.expected;
+    requireReview(value);
+  }
+  if (value.attempt && !canRetry(key, value)) requireReview(value);
   state.drafts.set(key, value);
 }
 /** @param {ChatState} state @param {string} raw */
@@ -143,6 +208,7 @@ export function draft(state, prefix) {
     value = { text: '', targets: [], attempt: null };
     state.drafts.set(key, value);
   }
+  if (value.attempt && value.attempt.data.thread_id !== state.selected) requireReview(value);
   return value;
 }
 
@@ -152,6 +218,7 @@ export function switchReplyDraft(state, key, anchor) {
   const current = state.drafts.get(key);
   const previousId = current?.anchor?.id;
   if (previousId === anchor?.id) return;
+  /** @param {string|undefined} id */
   const parked = (id) => key + ':' + (id || 'root');
   if (current && hasContent(current)) state.drafts.set(parked(previousId), current);
   const slot = parked(anchor?.id);

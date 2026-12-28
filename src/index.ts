@@ -3,6 +3,7 @@ import type { Env, RequestContext } from './types';
 import {
   errorBody,
   authenticate,
+  checkExpectedPrincipal,
   fail,
   human,
   owner,
@@ -70,7 +71,10 @@ async function answer(route: Route | Operation, params: Record<string, string>, 
     return 'match' in route ? route.handle(caller.c, params) : route.run(caller.c, id);
   const signed = caller.signedIn();
   authorize(route.auth, signed);
-  return 'match' in route ? route.handle(signed, params) : route.run(signed, id);
+  // Gates may match before the actual endpoint has authorized the caller.
+  if (!('match' in route)) return route.run(signed, id);
+  checkExpectedPrincipal(signed.request, signed.p);
+  return route.handle(signed, params);
 }
 /** The first answer from the table's matching routes, or null when none answers. */
 async function dispatch(table: Table, c: Context, root = false) {

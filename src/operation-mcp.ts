@@ -36,6 +36,37 @@ export type ToolSpec<T, A extends z.ZodRawShape> = {
   present?(result: T, args: z.output<z.ZodObject<A>>): unknown;
 };
 
+// Only forward credentials and fences that apply to the nested operation.
+function inheritedHeaders(source: Headers) {
+  const headers = new Headers({
+    Authorization: source.get('Authorization') ?? '',
+  });
+  for (const name of [
+    'X-OpenRelay-Receiver',
+    'X-AgentPeerChat-Receiver',
+    'X-OpenRelay-Turn',
+    'X-OpenRelay-Input',
+    'If-Match',
+  ]) {
+    const value = source.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  return headers;
+}
+function requestHeaders(source: Headers, method: Method, raw: Raw) {
+  const headers = inheritedHeaders(source);
+  if (raw.attempt !== undefined) headers.set('X-OpenRelay-Turn', raw.attempt);
+  if (raw.key === undefined && method !== 'GET' && source.has('Idempotency-Key'))
+    headers.set('Idempotency-Key', source.get('Idempotency-Key') ?? '');
+  if (raw.expected !== undefined) headers.set('If-Match', String(raw.expected));
+  if (raw.key !== undefined) {
+    if (!/^[\x20-\x7e]*$/.test(raw.key))
+      fail(400, 'invalid_field', 'idempotency_key must use printable ASCII characters.');
+    headers.set('Idempotency-Key', raw.key);
+  }
+  return headers;
+}
+
 /** The request a signed-in caller would send to run an operation with `raw` input, and its URL. */
 export function selfRequest(op: { method: Method; path: string }, caller: SignedIn, raw: Raw) {
   const params = raw.params ?? {};
@@ -46,14 +77,7 @@ export function selfRequest(op: { method: Method; path: string }, caller: Signed
   );
   for (const [name, value] of Object.entries(raw.query ?? {}))
     if (value !== undefined) url.searchParams.set(name, value);
-  const headers = new Headers({
-    Authorization: caller.request.headers.get('Authorization') ?? '',
-  });
-  if (raw.key !== undefined) {
-    if (!/^[\x20-\x7e]*$/.test(raw.key))
-      fail(400, 'invalid_field', 'idempotency_key must use printable ASCII characters.');
-    headers.set('Idempotency-Key', raw.key);
-  }
+  const headers = requestHeaders(caller.request.headers, op.method, raw);
   if (raw.body !== undefined) headers.set('Content-Type', 'application/json');
   const request = new Request(url, {
     method: op.method,

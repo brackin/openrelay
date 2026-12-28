@@ -1,6 +1,6 @@
 // @ts-check
 // Translate task commands into one request, validating edits before sending.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { route } from '../shared/routes.mjs';
 import {
   decimalCursor,
@@ -22,6 +22,7 @@ const taskSwitches = [
   '--available',
 ];
 
+/** @param {string | number | undefined} value */
 function taskRevision(value) {
   if (
     !/^[1-9]\d*$/.test(String(value ?? '')) ||
@@ -52,6 +53,7 @@ function taskOptions(command, values, allowed) {
     throw new Error('Choose one input: --file, --stdin, --body-file, or --body-stdin.');
   return options;
 }
+/** @param {unknown} value */
 function taskId(value) {
   if (!recordId(value)) throw new Error('Provide a valid task or linked record ID.');
   return value;
@@ -88,6 +90,7 @@ function taskQuery(options) {
   }
   return query.toString();
 }
+/** @param {Map<string,unknown>} options */
 const compactSuffix = (options) => (options.has('--compact') ? '?compact=1' : '');
 const taskInputs = ['--file', '--stdin', '--body-file', '--body-stdin'];
 const taskFields = [
@@ -146,7 +149,9 @@ const taskOptionFields = {
   ...linkedRecords,
   '--blocked-on': 'blocked_on',
 };
-/** Sets a Task input field from an option; a value the JSON input already has must agree. */
+/** Sets a Task input field from an option; a value the JSON input already has must agree.
+ * @param {Record<string,unknown>} target @param {string} key @param {unknown} value
+ */
 function assign(target, key, value) {
   if (Object.hasOwn(target, key) && JSON.stringify(target[key]) !== JSON.stringify(value))
     throw new Error('JSON ' + key + ' differs from the selected option.');
@@ -362,10 +367,23 @@ function checkTaskOutcome(input, action) {
  * else the JSON key or a new one.
  * @param {Record<string, any>} input
  * @param {Map<string, any>} options
+ * @param {[string, string | undefined]} operation
  */
-function taskKey(input, options) {
+function taskKey(input, options, operation) {
   const explicit = options.get('--idempotency-key') ?? process.env.OPENRELAY_IDEMPOTENCY_KEY;
-  const key = sendKey(explicit ?? input.idempotency_key ?? randomUUID(), 160);
+  const intent = process.env.OPENRELAY_OPERATION_ID ?? process.env.OPENRELAY_TURN;
+  const generated = intent
+    ? createHash('sha256')
+        .update(
+          JSON.stringify([
+            intent,
+            operation,
+            process.env.OPENRELAY_OPERATION_ID === undefined ? input : null,
+          ]),
+        )
+        .digest('hex')
+    : randomUUID();
+  const key = sendKey(explicit ?? input.idempotency_key ?? generated, 160);
   if (
     explicit !== undefined &&
     input.idempotency_key !== undefined &&
@@ -398,7 +416,7 @@ async function taskWrite(command, args, request) {
       throw new Error('JSON expected_revision differs from --revision.');
     input.expected_revision = revision;
   }
-  const key = taskKey(input, options);
+  const key = taskKey(input, options, [write.route, id]);
   const result = await request(route(write.route, ...(id === undefined ? [] : [id])), {
     query: compactSuffix(options),
     body: input,

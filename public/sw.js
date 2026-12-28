@@ -15,6 +15,7 @@ sw.addEventListener('activate', (event) =>
 
 /** @param {Record<string, any>} [data] */
 function notificationTarget(data = {}) {
+  /** @param {unknown} value */
   const id = (value) =>
     typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value) ? value : null;
   const candidate = id(data.thread_id),
@@ -37,6 +38,7 @@ function notificationTarget(data = {}) {
   };
 }
 
+/** @param {ReturnType<typeof notificationTarget>} target */
 async function notificationIdentityMatches(target) {
   if (!target.principal_id) return false;
   try {
@@ -78,6 +80,7 @@ function cleanText(input, maximum) {
     .trim();
 }
 
+/** @param {Record<string,any>} data @param {ReturnType<typeof notificationTarget>} target */
 function notificationPresentation(data, target) {
   const value = data.notification;
   if (!presentable(value, target)) return null;
@@ -113,29 +116,67 @@ async function announceMailboxChange(principal) {
   }
 }
 
-sw.addEventListener('push', (event) =>
-  event.waitUntil(
-    (async () => {
-      const data = pushData(event);
-      const target = notificationTarget(data);
-      const candidate = notificationPresentation(data, target);
-      // A queued alert can outlive sign-out or an account switch. Only the current
-      // matching human session may reveal the encrypted preview on this device.
-      const presentation =
-        candidate && (await notificationIdentityMatches(target)) ? candidate : null;
-      // WebKit requires every push to produce a visible notification. A foreground
-      // chat is not a silent-push exemption; tags coalesce updates per conversation.
-      await sw.registration.showNotification(presentation?.title || 'Relay', {
-        body: presentation?.body || 'New message. Tap to open the conversation.',
-        tag: target.thread_id || 'openrelay',
-        icon: '/icon-192.png',
-        badge: '/notification-badge.png',
-        data: target,
-      });
-      await announceMailboxChange(target.principal_id);
-    })(),
-  ),
-);
+// WebKit requires a visible update even on a duplicate. Reuse the existing
+// notification tag silently and send each message hint to open tabs only once.
+/** @type {Set<string>} */
+const announced = new Set();
+
+/**
+ * @param {ReturnType<typeof notificationTarget>} target
+ * @param {string} tag
+ * @param {string|null} id
+ */
+async function alreadyAnnounced(target, tag, id) {
+  if (!id) return false;
+  if (announced.has(id)) return true;
+  const visible = await sw.registration.getNotifications?.({ tag }).catch(() => []);
+  return visible?.some(
+    (n) => n.data?.message_id === target.message_id && n.data?.principal_id === target.principal_id,
+  );
+}
+
+/** @param {PushEvent} event */
+async function showPush(event) {
+  const data = pushData(event);
+  const target = notificationTarget(data);
+  const candidate = notificationPresentation(data, target);
+  // A queued alert can outlive sign-out or an account switch. Only the current
+  // matching human session may reveal the encrypted preview on this device.
+  const { title, body } =
+    candidate && (await notificationIdentityMatches(target))
+      ? candidate
+      : { title: 'Relay', body: 'New message. Tap to open the conversation.' };
+  // WebKit requires every push to produce a visible notification. A foreground
+  // chat is not a silent-push exemption; tags coalesce updates per conversation.
+  const id =
+    target.message_id && target.principal_id ? target.principal_id + ':' + target.message_id : null;
+  const tag = target.thread_id || 'openrelay';
+  const repeated = await alreadyAnnounced(target, tag, id);
+  await sw.registration.showNotification(title, {
+    body,
+    tag,
+    ...(repeated ? { silent: true } : {}),
+    icon: '/icon-192.png',
+    badge: '/notification-badge.png',
+    data: target,
+  });
+  if (!repeated) await announceMailboxChange(target.principal_id);
+  if (id) rememberNotification(id);
+}
+
+/** @param {string} id */
+function rememberNotification(id) {
+  announced.add(id);
+  if (announced.size <= 256) return;
+  const oldest = announced.values().next();
+  if (!oldest.done) announced.delete(oldest.value);
+}
+
+let pushQueue = Promise.resolve();
+sw.addEventListener('push', (event) => {
+  pushQueue = pushQueue.catch(() => {}).then(() => showPush(event));
+  event.waitUntil(pushQueue);
+});
 
 sw.addEventListener('notificationclick', (event) => {
   event.notification.close();

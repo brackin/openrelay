@@ -1,11 +1,11 @@
 // @ts-check
 // Both the detail pane and conflict review use these rules. The server enforces permissions.
-/** @typedef {{ id: string } & Record<string, any>} Task A task as the API returns it. */
+/** @import { Task } from '../types.js' */
 /**
  * What a task offers its viewer, in the pane's order: each action's button, dialog title, style and the
  * statuses it may leave. An action that needs words asks for them in `text`; the others explain
  * themselves in `note`. Edit and archive sit in the pane's heading, the rest under the task.
- * @typedef {{ label: (task: any) => string, title?: (task: any, archived: boolean) => string, style?: string, from?: string[],
+ * @typedef {{ label: (task: Task) => string, title?: (task: Task, archived: boolean) => string, style?: string, from?: string[],
  *   text?: { label: string, max: number, placeholder: string }, note?: string }} Action
  * @type {Record<'accept' | 'complete' | 'unblock' | 'release' | 'reopen' | 'edit' | 'archive', Action>}
  */

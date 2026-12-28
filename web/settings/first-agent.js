@@ -22,7 +22,8 @@ export function renderFirstAgent(state, hasActive) {
   const owner = state.me;
   const opener = $('#new-dm');
   opener.hidden = !hasActive && owner?.kind !== 'owner';
-  opener.setAttribute('aria-label', hasActive ? 'New direct message' : 'Connect an agent');
+  opener.title = hasActive ? 'New direct message' : 'Connect an agent';
+  opener.setAttribute('aria-label', opener.title);
   if (!hasActive) {
     $('#new-dm-form').hidden = true;
     opener.setAttribute('aria-expanded', 'false');

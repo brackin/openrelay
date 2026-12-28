@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import assert from 'node:assert/strict';
 import { unread, waitForUnread } from '../../helpers/chat-browser.mjs';
 import { browserTest } from '../../helpers/native-browser.mjs';
@@ -95,20 +96,43 @@ browserTest(
   'mobile Jump to unread reveals the start of a long message before positioning the hidden pane',
   { timeout: 60000 },
   async (f) => {
+    seedProjectChannel(f.app.database);
     const { page, owner, muse } = f;
     const first = await f.send(
       muse,
       'Opening line of a long update.\n' + 'Detailed context for the update.\n'.repeat(80),
-      { thread_id: 'thr_random' },
+      { thread_id: 'thr_channel_projects' },
     );
     for (let i = 0; i < 12; i++)
-      await f.send(owner, 'Later context ' + i, { thread_id: 'thr_random' });
+      await f.send(owner, 'Later context ' + i, { thread_id: 'thr_channel_projects' });
     await page.setViewportSize({ width: 390, height: 620 });
+    // Deliver the newly visible pane's resize after the jump, even on a fast renderer.
+    await page.addInitScript(() => {
+      window.ResizeObserver = class extends ResizeObserver {
+        constructor(callback) {
+          super((entries, observer) => {
+            const pane = entries.find((entry) => entry.target.id === 'message-scroll');
+            if (window.holdResize && pane?.target.clientHeight)
+              window.releaseResize = () => {
+                window.holdResize = false;
+                callback(entries, observer);
+              };
+            else callback(entries, observer);
+          });
+        }
+      };
+    });
     await f.start();
     assert.equal((await unread(f))[0].first_unread_message_id, first.id);
     await page.locator('#open-nav').click();
+    await page.evaluate(() => {
+      window.holdResize = true;
+    });
     await page.locator('#missed-messages').click();
     const target = page.locator(`#messages .message[data-message="${first.id}"]:focus`);
+    await target.waitFor({ state: 'attached' });
+    await page.waitForFunction(() => !!window.releaseResize);
+    await page.evaluate(() => window.releaseResize());
     const geometry = await target.evaluate((row) => {
       const pane = document.querySelector('#message-scroll').getBoundingClientRect();
       const message = row.getBoundingClientRect();

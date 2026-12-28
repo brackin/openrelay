@@ -4,7 +4,8 @@
     "target": "ES2024", "module": "ESNext",
     "lib": ["ES2024", "WebWorker"], "types": [],
     "allowJs": true, "checkJs": true, "noEmit": true, "skipLibCheck": true,
-    "strict": true, "noImplicitAny": false, "useUnknownInCatchVariables": false
+    "noUnusedLocals": true, "noUnusedParameters": true,
+    "strict": true
   },
   "include": ["../public/sw.js"]
 }

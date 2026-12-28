@@ -173,11 +173,7 @@ test('idempotency survives retries, rejects changed payload, and concurrent dire
   );
   assert.equal(results.filter((r) => r.status === 201).length, 1);
   assert.equal(new Set(results.map((r) => r.data.message.id)).size, 1);
-  assert.equal(
-    db.prepare("SELECT COUNT(*) AS n FROM threads WHERE id NOT IN ('thr_team','thr_random')").get()
-      .n,
-    2,
-  );
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM threads WHERE id <> 'thr_team'").get().n, 2);
   assert.equal(
     db
       .prepare("SELECT COUNT(*) AS n FROM messages WHERE idempotency_key = 'concurrent-direct'")

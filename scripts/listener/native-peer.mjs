@@ -1,5 +1,5 @@
 // @ts-check
-// JSON-lines transport for resident Codex and Claude processes.
+// JSON-lines transport for resident Codex, Claude and ACP processes.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 /**
@@ -12,15 +12,19 @@ export class InterruptedTurn extends Error {
   }
 }
 
+/** @param {unknown} value */
 const packet = (value) => value && typeof value === 'object' && !Array.isArray(value);
 
 /** A JSON-lines peer process with request/response correlation. */
 export class NativePeer {
   /**
    * @param {string[]} argv
-   * @param {{ cwd: string, env: NodeJS.ProcessEnv, timeout?: number }} options
+   * @param {{ cwd: string, env: NodeJS.ProcessEnv, timeout?: number, jsonrpc?: boolean }} options
    */
-  constructor(argv, { cwd, env, timeout = 300000 }) {
+  constructor(argv, { cwd, env, timeout = 300000, jsonrpc = false }) {
+    this.jsonrpc = jsonrpc;
+    /** @type {Promise<void>|undefined} */
+    this.closing = undefined;
     this.timeout = timeout;
     this.waiters = new Map();
     this.listeners = new Set();
@@ -39,7 +43,7 @@ export class NativePeer {
       } catch {
         return;
       }
-      if (!packet(m)) return;
+      if (!this.accepts(m)) return;
       if (m.id !== undefined && this.waiters.has(m.id) && !m.method) {
         const w = this.waiters.get(m.id);
         this.waiters.delete(m.id);
@@ -61,17 +65,27 @@ export class NativePeer {
     this.child.on('error', failed);
     this.child.on('close', failed);
   }
-  send(m) {
-    if (this.closed) throw Error('Native runtime disconnected.');
-    this.child.stdin.write(JSON.stringify(m) + '\n');
+  /** @param {{jsonrpc?:unknown}} m */
+  accepts(m) {
+    return !this.closing && packet(m) && (!this.jsonrpc || m.jsonrpc === '2.0');
   }
-  request(method, params) {
+  /** @param {object} m */
+  send(m) {
+    if (this.closed || this.closing) throw Error('Native runtime disconnected.');
+    this.child.stdin.write(JSON.stringify(this.jsonrpc ? { jsonrpc: '2.0', ...m } : m) + '\n');
+  }
+  /** @param {string} method @param {unknown} params @param {number} [timeout] */
+  request(method, params, timeout = this.timeout) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq,
         timer = setTimeout(() => {
           this.waiters.delete(id);
-          reject(Error('Native RPC timed out; acceptance is unknown.'));
-        }, this.timeout);
+          reject(
+            Object.assign(Error('Native RPC timed out; acceptance is unknown.'), {
+              code: 'ETIMEDOUT',
+            }),
+          );
+        }, timeout);
       this.waiters.set(id, { resolve, reject, timer, method });
       try {
         this.send({ id, method, params });
@@ -82,16 +96,23 @@ export class NativePeer {
       }
     });
   }
-  async close() {
+  close() {
+    return (this.closing ??= this.stop());
+  }
+  async stop() {
     if (this.closed) return;
     this.child.stdin.end();
-    this.child.kill('SIGTERM');
+    // Let ACP read its final cancellation and EOF before escalating shutdown.
+    const terminate = () => this.child.kill('SIGTERM');
+    const grace = this.jsonrpc ? setTimeout(terminate, 250) : undefined;
+    if (!grace) terminate();
     await new Promise((r) => {
       const t = setTimeout(() => {
         this.child.kill('SIGKILL');
         r(undefined);
       }, 3000);
       this.child.once('close', () => {
+        clearTimeout(grace);
         clearTimeout(t);
         r(undefined);
       });
@@ -99,29 +120,41 @@ export class NativePeer {
     this.lines.close();
   }
 }
+/**
+ * @template Event, Result
+ * @param {NativePeer} peer
+ * @param {(message: Event) => Result | undefined} accept
+ * @param {{timeout: number, signal?: AbortSignal}} options
+ * @returns {Promise<Result>}
+ */
 export function awaitResult(peer, accept, { timeout, signal }) {
   return new Promise((resolve, reject) => {
     let done = false;
-    const finish = (error, value) => {
+    /** @param {{error: unknown}|{value: Result}} outcome */
+    const finish = (outcome) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       peer.listeners.delete(listener);
       signal?.removeEventListener('abort', abort);
-      if (error) reject(error);
-      else resolve(value);
+      if ('error' in outcome) reject(outcome.error);
+      else resolve(outcome.value);
     };
-    const abort = () => finish(Error('Native turn interrupted; pending work is retained.'));
+    const abort = () =>
+      finish({ error: Error('Native turn interrupted; pending work is retained.') });
     const timer = setTimeout(() => {
-      finish(Error('Native turn timed out; reconcile its saved session before retrying.'));
+      finish({
+        error: Error('Native turn timed out; reconcile its saved session before retrying.'),
+      });
       void peer.close();
     }, timeout);
+    /** @param {Event} m */
     const listener = (m) => {
       try {
         const value = accept(m);
-        if (value !== undefined) finish(null, value);
+        if (value !== undefined) finish({ value });
       } catch (e) {
-        finish(e);
+        finish({ error: e });
       }
     };
     peer.listeners.add(listener);

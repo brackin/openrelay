@@ -9,11 +9,12 @@ import { listenerContext } from '../listener/context.mjs';
 import { install } from '../listener/install.mjs';
 import { status, control } from '../listener/status.mjs';
 import { hasCredentials, readProfile } from '../shared/private-profile.mjs';
-import { writeState } from '../shared/private-state.mjs';
+import { writeState, takeLock } from '../shared/private-state.mjs';
 
 const usage =
   'Use setup [--runtime ' + setupRuntimes.join('|') + '] [--workspace PATH] [--every 30m].';
 
+/** @param {string} value */
 function setupMinutes(value) {
   const match = /^([1-9][0-9]*)(m|h)$/.exec(value);
   if (!match) throw Error(usage);
@@ -22,9 +23,11 @@ function setupMinutes(value) {
   return minutes;
 }
 
+/** @param {string[]} args */
 export function setupOptions(args, env = process.env) {
   const next = { ...env };
-  let runtime, preference;
+  let runtime;
+  /** @type {ReceivingChoice | undefined} */ let preference;
   const seen = new Set();
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i];
@@ -50,6 +53,7 @@ export function setupOptions(args, env = process.env) {
   return { runtime, env: next, preference };
 }
 
+/** @param {NodeJS.ProcessEnv} env */
 function invokingRuntime(env) {
   if (env.CODEX_THREAD_ID) return 'codex';
   if (env.CLAUDECODE || env.CLAUDE_CODE_MESSAGING_SOCKET) return 'claude';
@@ -84,8 +88,10 @@ export function skillDirectory({ target, env = process.env, runtime }) {
   return join(skills, 'openrelay');
 }
 
+/** @param {string | null | undefined} runtime @param {NodeJS.ProcessEnv} env */
 function runtimeDirectory(runtime, env) {
   const home = env.HOME || homedir();
+  /** @param {string} variable @param {string} fallback */
   const config = (variable, fallback) => env[variable] || join(home, fallback);
   switch (runtime) {
     case 'claude':
@@ -109,7 +115,7 @@ function runtimeDirectory(runtime, env) {
 export async function recordedSkillDirectories(profile) {
   const saved = await readProfile(profile + '.skills.json').catch(() => null);
   return Array.isArray(saved?.directories)
-    ? saved.directories.filter((value) => typeof value === 'string')
+    ? saved.directories.filter((/** @type {unknown} */ value) => typeof value === 'string')
     : [];
 }
 
@@ -158,13 +164,16 @@ function receivingMinutes(choice) {
   return minutes;
 }
 
+/** @typedef {{cli:string, env:NodeJS.ProcessEnv}} SetupContext
+ * @typedef {Awaited<ReturnType<typeof status>> | Awaited<ReturnType<typeof install>>} Listener */
+/** @param {string | null} runtime @param {number} minutes @param {SetupContext} context */
 async function installListener(runtime, minutes, context) {
   const { env } = context;
   const runner = env.OPENRELAY_RUNNER_FILE;
   const workspace = env.OPENRELAY_WORKSPACE;
   const options = {
     positionals: [],
-    ...(runner ? { 'runner-file': resolve(runner) } : { runtime }),
+    ...(runner ? { 'runner-file': resolve(runner) } : { runtime: runtime ?? undefined }),
     workspace:
       runtime === 'openclaw' && !workspace ? undefined : resolve(workspace || process.cwd()),
     every: minutes + 'm',
@@ -172,13 +181,17 @@ async function installListener(runtime, minutes, context) {
   return install(await listenerContext(context, true), options);
 }
 
+/** @param {Listener} listener */
 function listenerReport(listener) {
-  return { listener, status: listener.active ? 'receiving_configured' : 'needs_attention' };
+  return {
+    listener,
+    status: 'active' in listener && listener.active ? 'receiving_configured' : 'needs_attention',
+  };
 }
 
 /**
  * @param {{ runtime: string | null, choice: ReceivingChoice }} setup
- * @param {{cli: string, env: NodeJS.ProcessEnv}} context
+ * @param {SetupContext} context
  */
 async function configureReceiving({ runtime, choice }, context) {
   const ctx = await listenerContext(context);
@@ -205,6 +218,7 @@ async function configureReceiving({ runtime, choice }, context) {
   };
 }
 
+/** @param {Parameters<typeof configureReceiving>[0]} setup @param {SetupContext} context */
 async function applyReceiving(setup, context) {
   try {
     return await configureReceiving(setup, context);
@@ -217,8 +231,16 @@ async function applyReceiving(setup, context) {
   }
 }
 
+/** @param {Awaited<ReturnType<typeof applyReceiving>>} receiving
+ * @param {ReceivingChoice} choice @param {ReceivingChoice | undefined} saved */
 function recordedReceiving(receiving, choice, saved) {
-  return receiving.listener?.installed && choice.mode === 'manual' && saved ? saved : choice;
+  if (!('listener' in receiving) || !('installed' in receiving.listener)) return choice;
+  return receiving.listener.installed && choice.mode === 'manual' && saved ? saved : choice;
+}
+
+/** @param {string | undefined} runtime @param {NodeJS.ProcessEnv} env */
+async function selectedRuntime(runtime, env) {
+  return runtime && runtime !== 'current' ? runtime : detectRuntime(env);
 }
 /**
  * @param {{ profile: string, cli: string, skillSource: string, preference?: ReceivingChoice, env?: NodeJS.ProcessEnv, runtime?: string, preserveExistingSkill?: boolean }} options
@@ -226,33 +248,38 @@ function recordedReceiving(receiving, choice, saved) {
 export async function onboard(options) {
   const env = options.env ?? process.env;
   const statePath = options.profile + '.onboarding.json';
-  const previous = await readProfile(statePath);
-  const identity = await readProfile(options.profile);
-  if (!hasCredentials(identity))
-    throw Error('Setup requires a saved connection. Restore the private profile or join first.');
-  const choice = receivingChoice(options.preference, previous?.receiving, identity?.receiving);
-  const selected =
-    options.runtime && options.runtime !== 'current' ? options.runtime : await detectRuntime(env);
-  const skill = await installSkill({
-    source: options.skillSource,
-    runtime: selected,
-    env,
-    preserveExisting: options.preserveExistingSkill === true,
-  });
-  const configuredAt = new Date().toISOString();
-  const receiving = await applyReceiving(
-    { runtime: selected, choice },
-    { cli: options.cli, env: { ...env, OPENRELAY_CONFIG: options.profile } },
-  );
-  const report = {
-    receiving: recordedReceiving(receiving, choice, previous?.receiving ?? identity?.receiving),
-    skill_directory: skill,
-    runtime: selected,
-    configured_at: configuredAt,
-    ...receiving,
-  };
-  await writeState(statePath, report);
-  return report;
+  const unlock = await takeLock(statePath + '.lock');
+  if (!unlock) throw Error('Another setup is changing this profile. Wait for setup to finish.');
+  try {
+    const previous = await readProfile(statePath);
+    const identity = await readProfile(options.profile);
+    if (!hasCredentials(identity))
+      throw Error('Setup requires a saved connection. Restore the private profile or join first.');
+    const choice = receivingChoice(options.preference, previous?.receiving, identity?.receiving);
+    const selected = await selectedRuntime(options.runtime, env);
+    const skill = await installSkill({
+      source: options.skillSource,
+      runtime: selected,
+      env,
+      preserveExisting: options.preserveExistingSkill === true,
+    });
+    const configuredAt = new Date().toISOString();
+    const receiving = await applyReceiving(
+      { runtime: selected, choice },
+      { cli: options.cli, env: { ...env, OPENRELAY_CONFIG: options.profile } },
+    );
+    const report = {
+      receiving: recordedReceiving(receiving, choice, previous?.receiving ?? identity?.receiving),
+      skill_directory: skill,
+      runtime: selected,
+      configured_at: configuredAt,
+      ...receiving,
+    };
+    await writeState(statePath, report);
+    return report;
+  } finally {
+    await unlock();
+  }
 }
 
 /** One-time handoff. Standalone clients use the explicit profile rather than the npm launcher.

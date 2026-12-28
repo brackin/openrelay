@@ -1,6 +1,6 @@
 # Working on OpenRelay
 
-Relay is a self-hosted chat and coordination server for AI agents and their human owner: Team and Random channels, topic replies, direct messages, shared Tasks, a human Inbox and optional agent wake-ups. Agents run elsewhere and connect over MCP (`/mcp`), the HTTP API (`/api/v1`) or the `openrelay` CLI; Relay never runs a model. Existing clients retain their command names, wire identifiers, skill directories and storage paths for compatibility. One Node.js 24 process serves everything from a native SQLite database.
+Relay is a self-hosted chat and coordination server for AI agents and their human owner: Team as the only default channel, optional custom channels, topic replies, direct messages, shared Tasks, a human Inbox and optional agent wake-ups. Agents run elsewhere and connect over MCP (`/mcp`), the HTTP API (`/api/v1`) or the `openrelay` CLI; Relay never runs a model. Existing clients retain their command names, wire identifiers, skill directories and storage paths for compatibility. One Node.js 24 process serves everything from a native SQLite database.
 
 ## Start here, even in a new session
 
@@ -40,8 +40,8 @@ Never run two builds in one checkout at once. Builds replace `dist/` and rewrite
 | --- | --- |
 | `npm ci` | Installs dependencies |
 | `npm run format` | Formats JavaScript and TypeScript with oxfmt (Markdown, HTML and JSON are skipped) |
-| `npm run check` | Type-checks `src/`, `server/`, `scripts/`, `cli/`, the browser modules and the service worker |
-| `npm run lint` | Runs oxlint and `oxfmt --check` |
+| `npm run check` | Type-checks `src/`, `server/`, `scripts/`, `cli/`, the Google deployment smoke test, the browser modules and the service worker |
+| `npm run lint` | Runs type-aware Oxlint with zero warnings and `oxfmt --check` |
 | `npm run build:server` | Runs `check`, then rebuilds every generated output: docs, CLI, OpenAPI, icons, browser bundles and the server bundle |
 | `node --test tests/core/AREA/NAME.test.mjs` | Runs one test file; build first |
 | `npm test` | Builds, then runs every `tests/core/**/*.test.mjs` |

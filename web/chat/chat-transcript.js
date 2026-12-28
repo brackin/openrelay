@@ -8,12 +8,18 @@
 import { hasTranscriptInteraction } from './chat-motion.js';
 import { messageGrouping, pendingMessage, setArrivalPill } from './chat-feedback.js';
 import { $$, $, el, reconcileChildren, setPageTitle } from '../shared/dom.js';
-import { CHANGE_INTERVAL, PANES, customChannel, sharedChannel, viewingChat } from './chat-state.js';
+import {
+  CHANGE_INTERVAL,
+  PANES,
+  customChannel,
+  TEAM_THREAD_ID,
+  viewingChat,
+} from './chat-state.js';
 import {
   canCompose,
   contentPreview,
   contentText,
-  members,
+  currentMembers,
   personName,
   plural,
   recipients,
@@ -21,6 +27,7 @@ import {
   timeElement,
   title,
 } from './chat-people.js';
+import { refitMessages } from '../messages/message-collapse.js';
 import { renderMessageMedia } from '../messages/message-media.js';
 import { personAvatar } from './chat-presence.js';
 import { draft } from './chat-drafts.js';
@@ -53,14 +60,14 @@ import { groupedView, messageView, updateTopicActions } from './chat-messages.js
  * @typedef {{ prefix: 'main', view: Feed, row: RowView, chrome: (preview: boolean) => void }
  *   | { prefix: 'topic', view: Branch, row: RowView, chrome: (preview: boolean) => void }} TranscriptPane
  * A position captured before a layout change replaces the transcript's current place.
- * @typedef {{ pin?: boolean, added?: boolean, position?: FeedPosition | null, pendingOnly?: boolean }} RenderOptions
+ * @typedef {{ pin?: boolean, added?: boolean, position?: FeedPosition | null, pendingOnly?: boolean, deferMetadata?: boolean }} RenderOptions
  */
 
 // The conversation's kind as its heading names it.
 /** @param {import('../types.js').Thread} thread */
 function kindLabel(thread) {
   if (customChannel(thread.id)) return 'Channel';
-  return sharedChannel(thread.id)
+  return thread.id === TEAM_THREAD_ID
     ? 'Shared channel'
     : thread.kind === 'direct'
       ? 'Direct message'
@@ -71,9 +78,12 @@ function kindLabel(thread) {
 export function blankHeading() {
   for (const id of ['#thread-title', '#thread-members', '#thread-kind', '#thread-summary'])
     $(id).textContent = '';
+  $('#thread-title').classList.remove('is-channel');
   $('#channel-options').hidden = true;
   $('#thread-avatars').replaceChildren();
   $('#thread-member-count').textContent = '';
+  $('#thread-member-count').removeAttribute('aria-label');
+  $('#thread-people').removeAttribute('title');
   $('#main-composer').hidden = true;
   $('#observer-note').hidden = true;
 }
@@ -90,11 +100,11 @@ export function renderHeading(chat, { loading = false } = {}) {
   }
   const thread = selectedThread(state);
   if (!thread) return;
-  const channel = sharedChannel(thread.id) || customChannel(thread.id),
+  const channel = thread.id === TEAM_THREAD_ID || customChannel(thread.id),
     label = title(state, thread),
     kind = kindLabel(thread),
     writable = canCompose(state, thread);
-  const participants = members(thread),
+  const participants = currentMembers(state, thread),
     names = participants.map((p) => p.name),
     count = plural(participants.length, 'member', 'members');
   $('#channel-options').hidden = !customChannel(thread.id);
@@ -102,7 +112,7 @@ export function renderHeading(chat, { loading = false } = {}) {
   $('#thread-title').classList.toggle('is-channel', Boolean(channel));
   $('#thread-members').textContent = names.join(' · ');
   $('#thread-kind').textContent = kind;
-  // A phone shows "4 members · Shared channel" under the title in place of the chip and stack.
+  // A phone shows "4 members · Shared channel" under the title in place of the member stack.
   $('#thread-summary').textContent = count + ' · ' + kind;
   $('#thread-avatars').replaceChildren(
     ...participants.slice(0, 4).map((person) => personAvatar(state, person.id)),
@@ -130,6 +140,7 @@ function pendingSend(state, prefix, { messages, existing }) {
     me = state.me;
   if (
     !attempt ||
+    attempt.identityChanged ||
     !me ||
     messages.some(
       (message) => message.sender_id === me.id && message.idempotency_key === attempt.key,
@@ -273,18 +284,24 @@ function settleTranscript(chat, prefix, { list, added, entered, settled }) {
   chat.motion.messages(list, { context: PANES[prefix].context(state), animate: added, settled });
   if (entered) chat.motion.enter(entered.querySelector('[data-send-key]') || entered);
 }
+// Appending a preview at the end reveals no saved rows. Pinning a reader who
+// scrolled away can bring other messages into view, so keep that metadata refresh.
+/** @param {ChatState} state @param {HTMLElement} scroll @param {RenderOptions} options */
+function needsMetadata(state, scroll, { pendingOnly, deferMetadata }) {
+  if (deferMetadata || state.syncing) return false;
+  return !pendingOnly || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 2;
+}
+
 // Renders a transcript in seq order (day dividers, a row per message, then the pending send)
 // and keeps the reader's place. Arrivals from others are marked new as they appear, so the
 // unread divider never moves rows after they show.
 /** @param {Chat} chat @param {TranscriptPane} pane @param {RenderOptions} options */
-function renderTranscript(chat, pane, { pin, added = false, position, pendingOnly }) {
+function renderTranscript(chat, pane, options) {
+  const { pin, added = false, position } = options;
   const { prefix, view } = pane,
     list = $(PANES[prefix].list),
     scroll = $(PANES[prefix].scroll);
-  // Appending a local preview at the end reveals no saved rows. Pinning a reader who
-  // scrolled away can bring other messages into view, so keep that metadata refresh.
-  const previewAtEnd =
-    pendingOnly && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 2;
+  const refresh = needsMetadata(chat.state, scroll, options);
   const { pinned, anchor } = readPlace(scroll, prefix, { pin, position }),
     focus = focusMark(list);
   const messages = [...view.items.values()].sort((a, b) => a.seq - b.seq);
@@ -299,15 +316,19 @@ function renderTranscript(chat, pane, { pin, added = false, position, pendingOnl
   markOwnLatest(list, mine);
   countArrivals(view, { pinned, added, fresh: fresh.length });
   if (added) chat.unread.arrived(fresh);
-  chat.unread.rendered();
-  if (!position || scroll.getClientRects().length) finishScroll(scroll, anchor, pinned);
+  if (refresh) chat.unread.decorate();
+  else chat.unread.rendered();
+  if (!position || scroll.getClientRects().length) {
+    if (position) refitMessages(list);
+    finishScroll(scroll, anchor, pinned);
+  }
   settleTranscript(chat, prefix, {
     list,
     added,
     entered: preview && preview !== before ? preview : null,
     settled,
   });
-  if (!chat.state.syncing && !previewAtEnd) void refreshVisibleMetadata(chat);
+  if (refresh) void refreshVisibleMetadata(chat);
 }
 // A channel row: the message, and below it the reply button, which a DM has none of.
 /**
@@ -358,13 +379,14 @@ export function renderFeed(chat, options = {}) {
         $('#message-empty').hidden = !empty;
         if (empty && thread)
           paintEmpty({
-            kind: sharedChannel(thread.id)
-              ? 'channel'
-              : customChannel(thread.id)
-                ? 'custom'
-                : direct
-                  ? 'direct'
-                  : 'group',
+            kind:
+              thread.id === TEAM_THREAD_ID
+                ? 'channel'
+                : customChannel(thread.id)
+                  ? 'custom'
+                  : direct
+                    ? 'direct'
+                    : 'group',
             label: title(state, thread),
             canSend: canCompose(state, thread),
             faces: recipients(state, thread)
@@ -458,6 +480,6 @@ async function refreshVisibleMetadata(chat) {
   if (epoch !== state.epoch || !results.some((result) => result === false)) return;
   // Navigation can render outside the main refresh. A failed lookup still
   // needs its short retry rather than waiting for the next healthy-stream check.
-  state.rootStatusDirty = true;
+  state.visibleDirty = true;
   if (!state.syncing) chat.actions.scheduleLive(CHANGE_INTERVAL);
 }

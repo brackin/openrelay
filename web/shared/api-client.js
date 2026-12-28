@@ -3,10 +3,24 @@
 
 /**
  * @typedef {Error & { status?: number, code?: string }} ApiError
- * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
+ * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, expected?: string | number, expectedPrincipal?: string, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
  * @typedef {(path: string, options?: RequestOptions) => Promise<any>} Api
  */
 const session = new EventTarget();
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+export const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** A restored write must keep its exact key when converted to a request header.
+ * @param {unknown} key @param {number} limit @returns {key is string} */
+export function retryKey(key, limit) {
+  return (
+    typeof key === 'string' &&
+    key.length <= limit &&
+    /^[\x20-\x7e]+$/.test(key) &&
+    key.trim() === key
+  );
+}
 
 /** Tells the page's one listener that a current request found the session ended or changed. @param {ApiError} [error] */
 export function signedOut(
@@ -26,15 +40,38 @@ export function unauthorized(error) {
   signedOut(error);
   return true;
 }
-/** A 4xx other than 408 means the server rejected the request, so repeating it cannot succeed. @param {any} error */
+/** A session change or temporary refusal says nothing about the outcome of an
+ * earlier attempt with the same key. Preserve it for the original user.
+ * @param {ApiError | {status?:number,code?:string}} error */
 export const rejected = (error) =>
-  error.status >= 400 && error.status < 500 && error.status !== 408;
+  error?.status !== undefined &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  ![401, 408, 429].includes(error.status) &&
+  error.code !== 'identity_changed';
+/** @param {unknown} data */
+function bodyKey(data) {
+  if (!data || typeof data !== 'object' || !('idempotency_key' in data)) return;
+  if (typeof data.idempotency_key === 'string') return data.idempotency_key;
+}
+/** @param {RequestOptions} options @param {string} [principal] */
+function requestHeaders({ method = 'GET', data, key, expected }, principal) {
+  if (!key) key = bodyKey(data) ?? key;
+  return {
+    ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+    ...(key || method !== 'GET' ? { 'Idempotency-Key': key ?? crypto.randomUUID() } : {}),
+    ...(expected === undefined ? {} : { 'If-Match': String(expected) }),
+    ...(principal ? { 'X-OpenRelay-Expected-Principal': principal } : {}),
+  };
+}
 /**
  * The fetch options for one request: JSON with a body, and an idempotency key when given.
  * @param {RequestOptions} options
+ * @param {string} [principal]
  * @returns {RequestInit}
  */
-function requestInit({ method = 'GET', data, key, signal }) {
+function requestInit(options, principal) {
+  const { method = 'GET', data, signal } = options;
   const timeout = AbortSignal.timeout(15000);
   return {
     method,
@@ -42,15 +79,14 @@ function requestInit({ method = 'GET', data, key, signal }) {
     cache: 'no-store',
     redirect: 'error',
     signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: {
-      ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(key ? { 'Idempotency-Key': key } : {}),
-    },
+    headers: requestHeaders(options, principal),
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   };
 }
-/** @returns {Api} */
+/** @param {{ principal?: () => string | undefined, networkError?: string, responseError?: string }} [settings]
+ * @returns {Api} */
 export function createApiClient({
+  principal,
   networkError = 'Couldn’t confirm the request. Check your connection and try again.',
   responseError = 'The server returned an unexpected response. Please try again.',
 } = {}) {
@@ -69,7 +105,10 @@ export function createApiClient({
   return async function api(path, options = {}) {
     let response;
     try {
-      response = await fetch('/api/v1' + path, requestInit(options));
+      response = await fetch(
+        '/api/v1' + path,
+        requestInit(options, principal?.() ?? options.expectedPrincipal),
+      );
     } catch {
       throw new Error(networkError);
     }
@@ -79,6 +118,7 @@ export function createApiClient({
     } catch {
       throw new Error(responseError);
     }
+    if (!isRecord(result)) throw new Error(responseError);
     if (!response.ok) throw failure(response, result);
     options.onResponse?.(response);
     return result;

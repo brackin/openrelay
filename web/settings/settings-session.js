@@ -8,14 +8,7 @@ import { agentWake, agentWakeSummary } from './wake-status.js';
 import { ago } from '../shared/time.js';
 /**
  * @typedef {import('../types.js').Person & { active: number, description?: string }} Principal
- * @typedef {{ id: string, name: string, active: number, archived_at?: string | null, avatar?: string | null,
- *   connection_state: 'connected' | 'invited' | 'disabled' | 'not_connected',
- *   pending_count: number, last_checked_at?: string | null, last_context_at?: string | null,
- *   last_sent_at?: string | null, last_ack_at?: string | null,
- *   oldest_pending?: { id: string, thread_id: string, topic_root_id?: string | null, created_at: string } | null,
- *   native_wake?: any, event_wake?: any,
- *   event_stream?: { supported: boolean, connected: boolean, connections: number } | null,
- *   oauth_client?: { name: string, redirect_host: string, is_loopback: boolean } | null }} Agent
+ * @typedef {import('../types.js').Agent} Agent
  */
 /**
  * @typedef {{ me: Principal | null,
@@ -47,6 +40,7 @@ export function dateText(value) {
     : '';
 }
 export const api = createApiClient({
+  principal: () => state.me?.id,
   networkError: 'Couldn’t reach the app. Check your connection and try again.',
   responseError: 'The app returned an unexpected response. Please try again.',
 });

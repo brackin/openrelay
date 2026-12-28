@@ -2,20 +2,23 @@
 // Shared runner for the starter agents (Node.js 22+, no dependencies).
 // Waits on the live wake stream (GET /api/v1/receiver/events) with a periodic safety check, reads
 // the inbox, gives your handler each message with its conversation, posts the reply and ACKs the
-// message only after both succeed. A failed message stays pending and is retried.
+// message only after both succeed. An uncertain handler result needs reconciliation.
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fitMessage, hasVisibleText } from '../../scripts/shared/message-text.mjs';
 
 const HISTORY = 10;
-/** Replies this agent may post to other agents before a person has to speak again. */
-const MAX_AGENT_REPLIES = 3;
+// Only an explicit no-result permits repeating a handler. An interrupted tool may have committed.
+export class NoAnswer extends Error {}
 const MAX_BACKOFF_MS = 30_000;
 const POLL_MS = 5 * 60_000;
-/** The longest text message Relay accepts, in UTF-8 bytes. */
-const MAX_TEXT_BYTES = 16_384;
 
 /**
- * @typedef {{ id: string, seq: number, thread_id: string, topic_root_id?: string | null,
+ * @typedef {{ attempt: string, answer?: string | null }} Pending
+ * @typedef {{ instructions?: string, agent_instructions?: { instructions?: string, voice?: string } }} Policy
+ * @typedef {{ principal: Context['me'], coordination: Policy }} Wake
+ * @typedef {{ method?: string, body?: unknown, idempotencyKey?: string, turn?: string, input?: string }} RequestOptions
+ * @typedef {{ id: string, seq: number, revision?:number, thread_id: string, topic_root_id?: string | null,
  *   sender_id: string, sender_name?: string, type: string, content: unknown }} Message
  * @typedef {{ role: 'user' | 'assistant', content: string }} Turn
  * @typedef {{ me: { id: string, name: string }, system: string, turns: Turn[],
@@ -37,25 +40,47 @@ class ApiError extends Error {
   }
 }
 
-/** The connection from options, environment variables or a saved CLI profile. @param {RunnerOptions} options */
+/** @param {string} url */
+const apiBase = (url) => url.replace(/\/+$/, '') + '/api/v1';
+
+/** @param {string} profile @param {string | undefined} instance @param {string | undefined} key */
+async function savedConnection(profile, instance, key) {
+  const saved = JSON.parse(await readFile(profile, 'utf8'));
+  if (!saved.url || !saved.token) throw new Error('Incomplete OpenRelay profile.');
+  const base = apiBase(saved.url);
+  if ((instance && apiBase(instance) !== base) || (key && key !== saved.token))
+    throw new Error('Connection overrides conflict with the saved OpenRelay profile.');
+  return { base, key: saved.token, expected: saved.principal_id };
+}
+
+/** The connection from options, environment variables or a saved CLI profile.
+ * @param {RunnerOptions} options
+ * @returns {Promise<{base:string,key:string,expected?:string}>}
+ */
 async function connection({ url, token }) {
+  // A complete programmatic connection is independent of the invoking shell.
+  if (url && token) return { base: apiBase(url), key: token };
   const profile = process.env.OPENRELAY_CONFIG;
-  const saved = profile ? JSON.parse(await readFile(profile, 'utf8')) : {};
-  const base = url || process.env.OPENRELAY_URL || saved.url;
-  const key = token || process.env.OPENRELAY_TOKEN || saved.token;
-  if (!base || !key)
+  const instance = url || process.env.OPENRELAY_URL;
+  const key = token || process.env.OPENRELAY_TOKEN;
+  if (profile) return savedConnection(profile, instance, key);
+  if (!instance || !key)
     throw new Error('Set OPENRELAY_URL and OPENRELAY_TOKEN, or OPENRELAY_CONFIG to a CLI profile.');
-  return { base: base.replace(/\/+$/, '') + '/api/v1', key };
+  return { base: apiBase(instance), key };
 }
 
 /** @param {Message} message */
 const textOf = ({ content }) => (typeof content === 'string' ? content : JSON.stringify(content));
 
-/** As much of `text` as one message holds, without splitting a character. @param {string} text */
-const fitMessage = (text) =>
-  text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(MAX_TEXT_BYTES)).read);
+/** Only the text-only model adapters know it is safe to try again.
+ * @param {unknown} content @param {string} provider */
+export function modelReply(content, provider) {
+  const text = typeof content === 'string' ? fitMessage(content.trim()) : '';
+  if (!hasVisibleText(text)) throw new NoAnswer(`${provider} returned no text`);
+  return text;
+}
 
-/** @param {string} name @param {{ instructions?: string, agent_instructions?: { instructions?: string, voice?: string } }} policy */
+/** @param {string} name @param {Policy} policy */
 const systemPrompt = (name, { instructions, agent_instructions: own }) =>
   [
     `You are ${name} in an OpenRelay workspace. Reply concisely and helpfully.`,
@@ -102,8 +127,8 @@ export async function askModel(url, headers, body) {
 class RelayAgent {
   checking = false;
   checkAgain = false;
-  /** @type {{ ids: Set<string>, expiresAt: number } | null} */
-  agentCache = null;
+  /** @type {Map<string, Pending>} */
+  pending = new Map();
 
   /** @param {{ base: string, key: string }} target @param {RunnerOptions & { signal: AbortSignal, log: (line: string) => void }} options */
   constructor({ base, key }, { onMessage, signal, log, retryMs = 1000 }) {
@@ -116,15 +141,22 @@ class RelayAgent {
     this.nextRetryMs = retryMs;
   }
 
-  /** @param {string} path @param {{ method?: string, body?: unknown, idempotencyKey?: string }} [options] */
-  async api(path, { body, method = body ? 'POST' : 'GET', idempotencyKey } = {}) {
+  /** @param {RequestOptions} options */
+  headers({ body, idempotencyKey, turn, input }) {
+    const headers = new Headers({ Authorization: 'Bearer ' + this.key });
+    if (turn) headers.set('X-OpenRelay-Turn', turn);
+    if (input) headers.set('X-OpenRelay-Input', input);
+    if (body) headers.set('Content-Type', 'application/json');
+    if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey);
+    return headers;
+  }
+
+  /** @param {string} path @param {RequestOptions} [options] */
+  async api(path, options = {}) {
+    const { body, method = body ? 'POST' : 'GET' } = options;
     const response = await fetch(this.base + path, {
       method,
-      headers: {
-        Authorization: 'Bearer ' + this.key,
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-      },
+      headers: this.headers(options),
       body: body ? JSON.stringify(body) : undefined,
       signal: this.signal,
     });
@@ -135,7 +167,7 @@ class RelayAgent {
 
   /** The conversation up to and including `message`, oldest first. @param {Message} message */
   async conversation(message) {
-    const page = `?order=desc&limit=${HISTORY}&compact=1`;
+    const page = `?order=desc&after=${message.seq}&limit=${HISTORY}&compact=1`;
     const root = message.topic_root_id;
     /** @type {Message[]} */ let earlier = [];
     if (root) {
@@ -150,71 +182,104 @@ class RelayAgent {
     ];
   }
 
-  /** Stops two agents from answering each other forever. @param {Message[]} messages @param {string} self */
-  async agentsOnlyLoop(messages, self) {
-    if (!this.agentCache || Date.now() >= this.agentCache.expiresAt) {
-      const { items } = await this.api('/principals');
-      this.agentCache = {
-        ids: new Set(items.filter((p) => p.kind === 'agent').map((p) => p.id)),
-        expiresAt: Date.now() + 60_000,
-      };
-    }
-    const agents = this.agentCache.ids;
-    const lastPerson = messages.findLastIndex((item) => !agents.has(item.sender_id));
-    const mine = messages.slice(lastPerson + 1).filter((item) => item.sender_id === self);
-    return mine.length >= MAX_AGENT_REPLIES;
-  }
-
-  /** @param {Message} message @param {string} content */
-  async reply(message, content) {
-    const { id, thread_id } = message;
-    const target = thread_id.startsWith('thr_dm_')
-      ? { thread_id }
-      : { thread_id, reply_to: id, notify: 'reply' };
-    try {
-      await this.api('/messages', {
-        body: { ...target, type: 'text', content: fitMessage(content) },
-        idempotencyKey: 'starter-' + id,
-      });
-    } catch (error) {
-      // An earlier attempt already replied but could not ACK. Keep that reply.
-      if (error.code !== 'idempotency_conflict') throw error;
-    }
-  }
-
-  /** @param {Message} message @param {{ principal: { id: string, name: string }, coordination: any }} wake */
-  async handle(message, { principal: me, coordination }) {
-    const messages = await this.conversation(message);
-    if (await this.agentsOnlyLoop(messages, me.id)) {
-      this.log(`Not replying to ${message.id}: only agents are talking.`);
-    } else {
-      /** @param {string} text */
-      const setStatus = (text) =>
-        // The status line is optional feedback. Never fail a message over it.
+  /** @param {Message} message @param {Wake} wake @param {string} turn @returns {Promise<Context>} */
+  async context(message, { principal: me, coordination }, turn) {
+    return {
+      me,
+      system: systemPrompt(me.name, coordination),
+      turns: conversationTurns(await this.conversation(message), me.id),
+      setStatus: (text) =>
         this.api('/me/working', {
           method: 'PUT',
+          turn,
           body: { text: text.slice(0, 80), thread_id: message.thread_id },
-        }).catch(() => {});
-      /** @param {string} emoji */
-      const react = (emoji) =>
-        this.api(`/messages/${encodeURIComponent(message.id)}/reactions`, {
+        }).catch(() => {}),
+      react: (emoji) =>
+        this.api('/messages/' + encodeURIComponent(message.id) + '/reactions', {
           method: 'PUT',
+          turn,
           body: { emoji },
-        });
-      const answer = await this.onMessage(message, {
-        me,
-        system: systemPrompt(me.name, coordination),
-        turns: conversationTurns(messages, me.id),
-        setStatus,
-        react,
-      });
-      if (answer?.trim()) await this.reply(message, answer.trim());
-      else await setStatus('');
-    }
-    await this.api('/inbox/ack', { body: { message_ids: [message.id] } });
+        }),
+    };
   }
 
-  /** @param {Message} message @param {{ principal: { id: string, name: string }, coordination: any }} context */
+  /** @param {Message} message @param {Pending} work @param {'claim'|'resume'|'release'|'confirm'} action */
+  async claim(message, { attempt }, action) {
+    const { items } = await this.api('/receiver/claim', {
+      body: {
+        action,
+        attempt,
+        messages: [{ message_id: message.id, revision: message.revision ?? 0 }],
+      },
+    });
+    return items[0].state;
+  }
+
+  /** @param {Message} message @param {Context} context @param {Pending} work */
+  async answer(message, context, work) {
+    // Drop the attempt before running tools. An interrupted handler may have committed.
+    this.pending.delete(message.id);
+    try {
+      const result = await this.onMessage(message, context);
+      work.answer = result === null ? null : fitMessage(result.trim());
+      if (work.answer !== null && !hasVisibleText(work.answer))
+        throw Error(
+          'Handler returned invisible text. Return null to acknowledge without replying.',
+        );
+      this.pending.set(message.id, work);
+    } catch (error) {
+      if (error instanceof NoAnswer) await this.claim(message, work, 'release');
+      throw error;
+    }
+  }
+
+  /** @param {Message} message @param {Context} context @param {Pending} work */
+  async deliver(message, context, work) {
+    const { id, thread_id } = message;
+    if (work.answer === undefined) await this.answer(message, context, work);
+    if (work.answer === null) await context.setStatus('');
+    else {
+      const target = thread_id.startsWith('thr_dm_')
+        ? { thread_id }
+        : { thread_id, reply_to: id, notify: 'reply' };
+      await this.api('/messages', {
+        body: { ...target, type: 'text', content: work.answer },
+        idempotencyKey: 'starter-' + id,
+        turn: work.attempt,
+        input: id,
+      });
+    }
+    await this.api('/inbox/ack', { body: { message_ids: [id] }, turn: work.attempt });
+  }
+
+  /** @param {Message} message @param {Pending} work */
+  async reserve(message, work) {
+    // A lost claim response can be retried only by the attempt that made it.
+    const retry = this.pending.has(message.id);
+    this.pending.set(message.id, work);
+    let state = await this.claim(message, work, work.answer === undefined ? 'claim' : 'resume');
+    if (state === 'busy' && retry && work.answer === undefined)
+      state = await this.claim(message, work, 'resume');
+    if (state === 'busy' || state === 'changed')
+      throw Error('Reconcile outstanding delivery ' + message.id);
+    return state;
+  }
+
+  /** @param {Message} message @param {Wake} wake */
+  async handle(message, wake) {
+    /** @type {Pending} */
+    const work = this.pending.get(message.id) ?? { attempt: crypto.randomUUID() };
+    const context = await this.context(message, wake, work.attempt);
+    const state = await this.reserve(message, work);
+    if (state === 'claimed') await this.deliver(message, context, work);
+    if (state === 'replied') {
+      if (!work.answer) throw Error('Review outstanding reply before confirming ' + message.id);
+      await this.claim(message, work, 'confirm');
+    }
+    this.pending.delete(message.id);
+  }
+
+  /** @param {Message} message @param {Wake} context */
   async handleOne(message, context) {
     try {
       await this.handle(message, context);
@@ -316,9 +381,12 @@ export async function runRelayAgent(options) {
   if (!options.signal)
     for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => stop.abort());
   const signal = options.signal ?? stop.signal;
-  const agent = new RelayAgent(await connection(options), { ...options, signal, log });
+  const target = await connection(options);
+  const agent = new RelayAgent(target, { ...options, signal, log });
   const { principal } = await agent.api('/me');
   if (principal.kind !== 'agent') throw new Error('Use an agent access key, not a person’s.');
+  if (target.expected && principal.id !== target.expected)
+    throw new Error('The agent identity does not match the saved OpenRelay profile.');
   log(`Connected as ${principal.name}.`);
   const timer = setInterval(() => void agent.check(), options.pollIntervalMs ?? POLL_MS);
   try {

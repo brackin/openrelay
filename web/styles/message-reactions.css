@@ -85,7 +85,9 @@
 .topic-entry.no-replies .reaction-tools {
   padding-right: calc(var(--tools-pad) + var(--tools-button) + var(--space-0-5));
 }
-:is(.message, .topic-entry):is(:hover, :focus-within) .reaction-tools,
+/* Keep the action bar out of the way while typing. Tab can still reach the actions. */
+:is(.message, .topic-entry):is(:hover, :focus-within):not(:has(.message-editor:focus-within))
+  .reaction-tools,
 .reaction-tools:has([aria-expanded='true']) {
   /* Only a shown bar blurs: a blur on every hidden row costs a compositing layer each. */
   backdrop-filter: blur(14px) saturate(1.5);

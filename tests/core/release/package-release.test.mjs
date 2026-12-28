@@ -149,3 +149,54 @@ test('runtime folders reject stray config and backups and omit unrelated build f
     await rm(path);
   }
 });
+
+test('VM upgrade failures respect the database migration boundary', async (t) => {
+  const install = await readFile('deploy/google/install-vm.sh', 'utf8');
+  const cleanup = install.slice(install.indexOf('BACKUP_TEMP='), install.indexOf('tar --extract'));
+  const backup = install.slice(
+    install.indexOf('# Create the setup secret once'),
+    install.indexOf('ln -sfn -- "$NODE_BIN"'),
+  );
+  const start = install.slice(install.indexOf('PHASE=startup'), install.indexOf('PHASE=proxy'));
+  for (const failure of ['space', 'archive', 'health']) {
+    const root = await tempDirectory(t, 'openrelay-upgrade-');
+    await mkdir(join(root, 'data'));
+    await writeFile(join(root, 'data/openrelay.sqlite'), 'fixture');
+    const prior = 'SETUP_SECRET=local-test-value-longer-than-24\nEXTRA=previous\n';
+    await writeFile(join(root, 'app.env'), prior);
+    await writeFile(join(root, 'candidate'), 'new');
+    // Execute only the backup and health phases in a disposable tree.
+    const body = (cleanup + backup + start)
+      .replaceAll('/var/lib/openrelay-backups', root + '/backups')
+      .replaceAll('/var/lib/openrelay', root)
+      .replaceAll('/etc/openrelay', root);
+    const harness = `set -euo pipefail
+  PUBLIC_HOSTNAME=example.test
+  INCOMING_DIR="$PWD/incoming" CADDY_CANDIDATE="$PWD/proxy" ENV_CANDIDATE="$PWD/candidate" RELEASE_SHA=test
+  systemctl(){ echo "$*" >>calls; }
+  du(){ printf '42\\tdata\\n'; }
+  df(){ echo ${failure === 'space' ? 0 : 9999999}; }
+  tar(){ ${failure === 'archive' ? 'return 1' : 'command tar "$@"'}; }
+  curl(){ return 1; }
+  ${body}`;
+    await assert.rejects(exec('bash', ['-c', harness], { cwd: root }), (err) => {
+      assert.match(
+        err.stderr,
+        {
+          space: /Insufficient backup space/,
+          archive: /Backup failed/,
+          health: /may have migrated/,
+        }[failure],
+      );
+      return true;
+    });
+    const calls = await readFile(join(root, 'calls'), 'utf8').catch(() => '');
+    assert.equal(calls.includes('stop openrelay.service'), failure !== 'space');
+    assert.equal(calls.includes('start openrelay.service'), failure === 'archive');
+    const values = await readFile(join(root, 'app.env'), 'utf8');
+    if (failure === 'health') {
+      assert.ok(values.startsWith(prior));
+      assert.match(values, /^OPENRELAY_PUBLIC_URL=https:\/\/example.test$/m);
+    } else assert.equal(values, prior);
+  }
+});

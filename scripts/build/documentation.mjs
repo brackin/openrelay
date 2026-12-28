@@ -42,6 +42,7 @@ const destinations = new Map(
   ].map(([source, output]) => [source, '/' + output]),
 );
 
+/** @param {string} href @param {string} source */
 export function publishedLink(href, source) {
   if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(href)) return href;
   const [, path, suffix] = /** @type {RegExpExecArray} */ (/^([^?#]*)(.*)$/.exec(href));
@@ -52,13 +53,14 @@ export function publishedLink(href, source) {
   return destination + suffix;
 }
 
+const entities = new Map(
+  Object.entries({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }),
+);
+/** @param {string} value */
 const escapeHtml = (value) =>
-  String(value).replace(
-    /[&<>"']/g,
-    (character) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character],
-  );
+  value.replace(/[&<>"']/g, (character) => entities.get(character) ?? character);
 
+/** @param {string} markdown @param {string} source */
 function documentationContent(markdown, source) {
   const tokens = marked.lexer(markdown);
   // walkTokens returns the callbacks' results; these callbacks are synchronous.
@@ -66,8 +68,9 @@ function documentationContent(markdown, source) {
     if (token.type === 'link' || token.type === 'image')
       token.href = publishedLink(token.href, source);
   });
-  const headings = [],
-    used = new Set();
+  /** @type {{ id: string, label: string }[]} */
+  const headings = [];
+  const used = new Set();
   const renderer = new marked.Renderer();
   renderer.heading = function ({ tokens: inline, depth, text }) {
     const content = this.parser.parseInline(inline);
@@ -88,10 +91,12 @@ function documentationContent(markdown, source) {
   return { html: marked.parser(tokens, { renderer }), headings };
 }
 
+/** @param {string} markdown @param {string} source */
 export function renderDocumentation(markdown, source) {
   return documentationContent(markdown, source).html;
 }
 
+/** @param {string} markdown @param {{source:string,title:string,output:string}} page */
 export function renderDocumentationPage(markdown, { source, title, output }) {
   const { html, headings } = documentationContent(markdown, source);
   const contents = headings.length
@@ -105,19 +110,24 @@ export function renderDocumentationPage(markdown, { source, title, output }) {
 <div class="help-layout"><main id="help-content" class="help-content" tabindex="-1"><a class="help-jump" href="#help-navigation">Contents <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>${output !== 'guide.html' ? `<a class="help-back" href="/guide.html">← Help</a>` : ''}${html}<footer class="help-footer"><a href="/">Chat</a><a href="/agents.html">Settings</a><a href="/guide.html">Help</a></footer></main><aside class="help-sidebar" id="help-navigation" tabindex="-1">${contents}${developers}</aside></div></body></html>`;
 }
 
-/** The tokens directly inside a token, including a table's cells. */
-const childTokens = (token) =>
-  token.tokens ??
-  token.items ??
-  (token.type === 'table'
-    ? [token.header, ...token.rows].flat().flatMap((cell) => cell.tokens)
-    : []);
+/** The tokens directly inside a token, including a table's cells.
+ * @param {import('marked').Token} token @returns {import('marked').Token[]}
+ */
+function childTokens(token) {
+  if ('tokens' in token && token.tokens) return token.tokens;
+  if (token.type === 'list') return token.items;
+  if (token.type === 'table')
+    return [token.header, ...token.rows].flat().flatMap((cell) => cell.tokens);
+  return [];
+}
 
 // Downloads stay readable Markdown. Resolve only parsed inline links, never code examples.
+/** @param {string} markdown @param {string} source */
 export function renderMarkdownDownload(markdown, source) {
   const tokens = marked.lexer(markdown);
   if (Object.keys(tokens.links).length)
     throw new Error(`${source}: use inline links in downloadable Markdown`);
+  /** @param {import('marked').Token} token @returns {string} */
   function rewrite(token) {
     const children = childTokens(token);
     let offset = 0,

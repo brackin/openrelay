@@ -7,9 +7,10 @@ import { $$, el } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
 /**
- * @typedef {{ thread_id: string, unread_count: number, first_unread_message_id: string, first_unread_topic_id: string,
- *   first_unread_seq: number, latest_unread_seq: number }} UnreadConversation
- * @typedef {{ id: string, through: number, current: () => boolean }} OpenedTopic
+ * @typedef {import('../types.js').UnreadConversation} UnreadConversation
+ * @typedef {{ conversations:UnreadConversation[], unread_message_ids:string[] }} UnreadPage
+ * @typedef {import('../chat/chat-state.js').Branch} Branch
+ * @typedef {{ id: string, through: number, current: () => boolean, replies: Branch['items'] }} OpenedTopic
  */
 
 /**
@@ -52,7 +53,9 @@ function markUnreadLine(list, first) {
 const messageRows = (root = document) => [...$$('.message[data-message]', root)];
 
 // messageRows only returns elements carrying data-message.
-const messageId = (row) => row.dataset.message;
+/** @param {HTMLElement} row */
+const messageId = (row) => /** @type {string} */ (row.dataset.message);
+/** @param {Element} row */
 const visible = (row) => row.getClientRects().length > 0;
 
 export class HumanUnread {
@@ -67,11 +70,11 @@ export class HumanUnread {
   /** @type {OpenedTopic | null} */ topic = null;
   /** @type {Map<string, UnreadConversation>} */ conversations = new Map();
 
-  unread = new Set();
-  arrival = new Set();
-  known = new Set();
+  /** @type {Set<string>} */ unread = new Set();
+  /** @type {Set<string>} */ arrival = new Set();
+  /** @type {Set<string>} */ known = new Set();
 
-  /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean>, onMarked?: (cursor: string) => void }} options */
+  /** @param {{ api: import('../shared/api-client.js').Api, onChange: () => void, refreshInbox: () => Promise<boolean>, onMarked?: (cursor: string, topic: boolean) => void }} options */
   constructor(options) {
     this.options = options;
     document.addEventListener('visibilitychange', () => {
@@ -86,6 +89,7 @@ export class HumanUnread {
     this.topic = null;
     this.queued = false;
     clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.unread.clear();
     this.arrival.clear();
     this.known.clear();
@@ -100,7 +104,7 @@ export class HumanUnread {
     list.querySelectorAll('.new-messages-divider').forEach((element) => element.remove());
     /** @type {Element | null} */ let first = null;
     for (const element of messageRows(list)) {
-      const isNew = this.enabled && this.arrival.has(element.dataset.message),
+      const isNew = this.enabled && this.arrival.has(messageId(element)),
         boundary = isNew && !first;
       const host = markRow(element, isNew, boundary);
       if (boundary) first = host;
@@ -129,15 +133,18 @@ export class HumanUnread {
   }
   // Keep the new-message divider for the life of the conversation even after
   // the visible rows are marked seen.
+  /** @param {Iterable<string>} ids */
   arrived(ids) {
     if (this.enabled) for (const id of ids) this.arrival.add(id);
   }
-  // Opening a thread also marks its replies that are not loaded.
-  /** @param {string} id @param {number} through @param {() => boolean} current */
-  openedTopic(id, through, current) {
-    if (!this.enabled || !Number.isSafeInteger(through) || through < 1) return;
-    this.topic = { id, through, current };
-    void this.refresh();
+  // Register this before the first render. Opening a thread also covers replies on older pages.
+  /** @param {Branch} branch @param {() => boolean} current */
+  openedTopic(branch, current) {
+    const through = Number(branch.lastSeq || branch.latestSeq);
+    this.topic =
+      this.enabled && Number.isSafeInteger(through) && through > branch.root.seq
+        ? { id: branch.root.id, through, current, replies: branch.items }
+        : null;
   }
 
   // Prioritize visible messages, then unfamiliar rows, then rotate through the
@@ -152,6 +159,20 @@ export class HumanUnread {
     const ids = rotatingIds(all, priority, { rotation: this.rotation, limit: 100 });
     this.rotation += 40;
     return ids;
+  }
+
+  /** @param {any} error @param {number} token */
+  readFailed(error, token) {
+    if (token !== this.generation || unauthorized(error)) return;
+    if (!this.retryTimer)
+      console.warn(
+        JSON.stringify({ code: 'browser_read_sync_failed', status: error.status ?? null }),
+      );
+    if (error.status === 404 || error.code === 'identity_changed') return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      if (token === this.generation && !document.hidden) void this.refresh();
+    }, 2000);
   }
 
   async refresh() {
@@ -176,11 +197,13 @@ export class HumanUnread {
     }
   }
 
+  /** @param {number} token */
   async read(token) {
     // A channel-only snapshot cannot mark a thread opened while this read was in flight.
     const { revision, topic } = this;
     const ids = this.snapshotIds();
     try {
+      /** @type {UnreadPage} */
       const result = await this.options.api(
         '/browser/unread' +
           (ids.length ? '?message_ids=' + ids.map(encodeURIComponent).join(',') : ''),
@@ -198,15 +221,14 @@ export class HumanUnread {
         this.conversations = new Map(result.conversations.map((item) => [item.thread_id, item]));
         this.options.onChange();
       }
+      this.retryTimer = null;
       return true;
     } catch (error) {
-      if (token === this.generation && !unauthorized(error) && error.status !== 404)
-        this.retryTimer = setTimeout(() => {
-          if (token === this.generation && !document.hidden) void this.refresh();
-        }, 2000);
-      return error.status === 404;
+      this.readFailed(error, token);
+      return false;
     }
   }
+  /** @param {UnreadPage} result @param {string[]} ids */
   apply(result, ids) {
     const unread = new Set(result.unread_message_ids);
     for (const id of ids) {
@@ -220,6 +242,7 @@ export class HumanUnread {
   }
 
   visibleUnread() {
+    /** @type {Set<string>} */
     const ids = new Set();
     if (!document.hidden && this.unread.size) {
       for (const row of messageRows()) {
@@ -233,23 +256,32 @@ export class HumanUnread {
   /** @param {Record<string, unknown>} data @param {number} token */
   async postRead(data, token) {
     let cursor = '';
-    await this.options.api('/browser/read', {
+    const result = await this.options.api('/browser/read', {
       method: 'POST',
       data,
       onResponse: (response) => {
         cursor = response.headers.get('X-OpenRelay-Browser-Reads') ?? '';
       },
     });
-    if (token === this.generation && /^\d+$/.test(cursor)) this.options.onMarked?.(cursor);
+    if (result?.ok !== true) throw new Error('Couldn’t confirm the read mark.');
+    if (token === this.generation && /^\d+$/.test(cursor))
+      this.options.onMarked?.(cursor, typeof data.topic_id === 'string');
+  }
+  // The server covers replies up to the snapshot. Roots and later arrivals still
+  // need the ordinary visibility check before they can be marked.
+  /** @param {OpenedTopic} opened @param {number} token */
+  async markReplies(opened, token) {
+    await this.postRead({ topic_id: opened.id, through_seq: opened.through }, token);
+    if (token !== this.generation) return;
+    for (const reply of opened.replies.values())
+      if (reply.seq <= opened.through) this.unread.delete(reply.id);
   }
   /** @param {number} token @param {OpenedTopic | null} opened */
   async markShown(token, opened) {
     if (document.hidden) return false;
     const markTopic = opened && opened === this.topic && opened.current();
-    if (markTopic) {
-      await this.postRead({ topic_id: opened.id, through_seq: opened.through }, token);
-      if (token !== this.generation) return false;
-    }
+    if (markTopic) await this.markReplies(opened, token);
+    if (token !== this.generation) return false;
     if (this.topic === opened) this.topic = null;
     // The tab can go into the background while a thread mark is in flight.
     const ids = this.visibleUnread();
@@ -258,6 +290,7 @@ export class HumanUnread {
     } else if (markTopic) this.marked();
     return !!markTopic || ids.size > 0;
   }
+  /** @param {string[]} ids @param {number} token */
   async markIds(ids, token) {
     await this.postRead({ message_ids: ids }, token);
     if (token !== this.generation) return;
@@ -269,13 +302,14 @@ export class HumanUnread {
     this.countAfterMark = this.options.refreshInbox();
     void this.refresh();
   }
+  /** @param {string} id */
   async markSeen(id) {
     if (!this.enabled) return;
     const token = this.generation;
     try {
       await this.markIds([id], token);
     } catch (error) {
-      if (token === this.generation) unauthorized(error);
+      this.readFailed(error, token);
     }
   }
   // Join the Inbox count started by a mark during this refresh.

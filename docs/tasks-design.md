@@ -37,7 +37,7 @@ Acceptance elects one eligible agent under a revision check. It settles the othe
 
 Create from Tasks or a chat discussion. Conversation and source-message links are optional and fixed at creation. A chat card, including a later result card, resolves the current task. Two cards with the same task ID can therefore display the same saved result.
 
-Closing the source thread settles its pending agent deliveries, including any offer posted there. It leaves the task’s status, assignee and result unchanged. A subsequent task operation can post an event into that closed topic through `postEvent` in `src/tasks/task-writes.ts`. Check the task itself before assuming that work has ended. Reopening a discussion and reopening a task are independent actions.
+Closing the source thread settles its pending agent deliveries, including any offer posted there. It leaves the task’s status, assignee and result unchanged. For a closed source, `postEvent` in `src/tasks/task-writes.ts` sends later notices directly to eligible recipients. An explicit card in that topic requires reopening it first. Check the task itself before assuming that work has ended. Reopening a discussion and reopening a task are independent actions.
 
 Standalone tasks are visible to requester, workspace owner and explicitly involved collaborators, who retain read access after release or reassignment. Conversation-shared tasks use current membership while retaining requester/owner management. Task access does not expose a private source conversation or result destination.
 
@@ -49,6 +49,10 @@ Optional `due_at` identifies a real instant with an ISO date-time and explicit o
 
 The web Tasks page is deliberately smaller than the API: two lists, Open (grouped Needs you, In progress, Blocked, Not started) and Done (with Archived at its end), and a three-field New task form (task, details, assignee). It sets no deadline and offers no Mark blocked; a deadline or blocker an agent set still shows, and page edits omit `due_at` so they never clear one. CLI and MCP keep every operation.
 
-The browser saves edits per identity in session storage. Each existing task has its own draft. A draft created from a chat message keeps its source and conversation. **New task** resumes the standalone draft first, then an unfinished creation from chat. Editing an existing task never replaces a new task draft. Only a confirmed save consumes its own draft. An unconfirmed write retains its original revision and idempotency key for retry.
+The browser refreshes the loaded range in task order. A refresh also follows the first new arrival after a previously complete page. Switching filters discards an unfinished read, while **Load more tasks** during a refresh extends that read. A row is reused until its task revision changes. Directory updates and time labels update independently.
+
+**Activity** reads the latest 30 entries on demand. **Show older activity** follows the descending revision cursor without replacing open entries. Expanding one entry reads its saved snapshot under current access rules.
+
+The browser saves edits per identity in session storage. Each existing task has its own draft. A draft created from a chat message keeps its source and conversation. **New task** resumes the standalone draft first, then an unfinished creation from chat. Editing an existing task never replaces a new task draft. Only a confirmed save consumes its own draft. An unconfirmed write retains its original revision and idempotency key for retry. A damaged request opens for review and copying only. Dismissing it preserves drafts, including any later edit in the same slot.
 
 Compact `task_updates` in agent identity/inbox/context reads contain up to five unfinished tasks requested from, accepted by, blocked on, or available for that identity to claim. They have no unread cursor or ACK. Agents check available work at natural starts or pauses, then accept before working. Offers do not add model polling or scheduling. Tasks reuse existing discussions for follow-ups; nested tasks, recurrence and autonomous scheduling are outside this implementation.

@@ -2,20 +2,23 @@
 // manage their access keys.
 import * as z from 'zod/v4';
 import { isPrincipal, type Env, type Principal as Identity } from '../types';
+import { checkVersion } from '../write-receipts';
 import { rejectPendingPairings } from './pairing';
 import { fail, hash, id, mintToken, owner, secret, usableToken } from '../security';
 import { avatarValue, newAgentAvatar, newAgentAvatarField } from './avatar';
-import { documented, operation, parse, reply, pathId, text, type Operation } from '../operations';
-import { exists, one, rows, run, tx, shape, text as column } from '../db';
 import {
-  date,
-  nullableDate,
-  id as idSchema,
-  Ok,
-  Principal,
-  PrincipalResponse,
-  Token,
-} from '../api-schemas';
+  documented,
+  ifMatch,
+  operation,
+  parse,
+  reply,
+  pathId,
+  text,
+  type Operation,
+} from '../operations';
+import { listInvites, listTokens } from './access-lists';
+import { exists, one, run, tx, shape, text as column } from '../db';
+import { date, id as idSchema, Ok, Principal, PrincipalResponse, Token } from '../api-schemas';
 
 const now = () => new Date().toISOString();
 /** The principal with this id; 404 when there is none. */
@@ -27,6 +30,7 @@ export function findPrincipal(env: Env, principalId: string) {
 /** Empty text means none. */
 const blank = (value: unknown) => value === undefined || value === '';
 const createAgent = operation({
+  once: true,
   method: 'POST',
   path: '/agents',
   auth: 'owner',
@@ -112,8 +116,10 @@ function revokePrincipalAccess(db: Env['DB'], principalId: string): void {
 }
 
 const updatePrincipal = operation({
+  once: true,
   method: 'PATCH',
   path: '/principals/{id}',
+  headers: ifMatch('principal revision'),
   auth: 'owner',
   params: pathId,
   // Fields are checked against the target, in this order, before anything changes.
@@ -127,8 +133,12 @@ const updatePrincipal = operation({
   description:
     'Disabling or archiving an identity revokes its keys and closes its unresolved invitations. Archiving an agent hides it from active lists and frees its display name while preserving message history. Re-enabling or restoring brings the identity back without minting a key.',
   responses: PrincipalResponse,
-  run({ env }, { params, body }) {
+  admit: ({ env }, { id }) => findPrincipal(env, id).revision,
+  run({ env, request }, { params, body }, observed) {
     const target = findPrincipal(env, params.id);
+    checkVersion(request, target.revision ?? 0);
+    if (observed !== target.revision)
+      fail(409, 'version_conflict', 'This account changed. Refresh it before saving.');
     // Only assign columns explicitly requested or implied by a state change.
     const patch: PrincipalPatch = {};
     if (body.archived !== undefined) {
@@ -151,43 +161,14 @@ const updatePrincipal = operation({
         ...Object.values(patch),
         target.id,
       );
-      if (patch.active === 0) revokePrincipalAccess(env.DB, target.id);
+      if (patch.active === 0 && (target.active === 1 || body.archived === true))
+        revokePrincipalAccess(env.DB, target.id);
     });
     return reply({ principal: findPrincipal(env, target.id) });
   },
 });
-const listTokens = operation({
-  method: 'GET',
-  path: '/tokens',
-  auth: 'human',
-  summary: 'List visible access key metadata',
-  responses: z.object({
-    items: z.array(
-      z.object({
-        id: idSchema,
-        principal_id: idSchema,
-        principal_name: Principal.shape.name,
-        label: z.string().min(1).max(80),
-        kind: z.literal('access'),
-        expires_at: nullableDate,
-        revoked_at: nullableDate,
-        created_at: date,
-      }),
-    ),
-  }),
-  // An app's hourly OAuth keys follow their parent and would crowd out the keys a person can revoke.
-  run: ({ env, p }) =>
-    reply({
-      items: rows(
-        env.DB,
-        `SELECT t.id, t.principal_id, t.label, t.kind, t.expires_at, t.revoked_at, t.created_at,
-    p.name AS principal_name FROM tokens t JOIN principals p ON p.id = t.principal_id
-    WHERE t.kind = 'access' AND t.parent_id IS NULL ${p.kind === 'owner' ? '' : 'AND t.principal_id = ?'} ORDER BY t.created_at DESC LIMIT 200`,
-        ...(p.kind === 'owner' ? [] : [p.id]),
-      ),
-    }),
-});
 const createToken = operation({
+  once: true,
   method: 'POST',
   path: '/tokens',
   auth: 'human',
@@ -257,31 +238,8 @@ const revokeToken = operation({
     return reply({ ok: true });
   },
 });
-const listInvites = operation({
-  method: 'GET',
-  path: '/invites',
-  auth: 'owner',
-  summary: 'List human invitations',
-  responses: z.object({
-    items: z.array(
-      z.object({
-        id: idSchema,
-        expires_at: date,
-        claimed_by: z.string().nullable(),
-        revoked_at: nullableDate,
-        created_at: date,
-      }),
-    ),
-  }),
-  run: ({ env }) =>
-    reply({
-      items: rows(
-        env.DB,
-        'SELECT id, expires_at, claimed_by, revoked_at, created_at FROM invites ORDER BY created_at DESC LIMIT 100',
-      ),
-    }),
-});
 const createInvite = operation({
+  once: true,
   method: 'POST',
   path: '/invites',
   auth: 'owner',
@@ -344,6 +302,7 @@ const agentHasHistory = (env: Env, agentId: string) =>
     agentId,
   );
 const deleteUnusedAgent = operation({
+  once: true,
   method: 'DELETE',
   path: '/agents/{id}',
   auth: 'owner',

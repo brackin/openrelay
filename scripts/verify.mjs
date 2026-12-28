@@ -1,8 +1,10 @@
 // @ts-check
 // Release verification (npm run verify -- --scope all|core|browser): lint, build, tests, package,
 // smoke.
-import { spawn } from 'node:child_process';
-import { mkdir, writeFile, rename } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { fingerprint } from './build/fingerprint.mjs';
+import { mkdir, writeFile, rename, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
@@ -35,6 +37,7 @@ async function saveReport() {
 }
 const npm = process.env.npm_execpath;
 if (!npm) throw new Error('Run this check with npm run verify.');
+/** @param {string} name @param {string} command @param {string[]} arguments_ */
 async function run(name, command, arguments_) {
   const phase = { name, status: 'running', duration_ms: 0 };
   report.phases.push(phase);
@@ -60,6 +63,7 @@ async function run(name, command, arguments_) {
     await saveReport();
   }
 }
+/** @param {string} name @param {string[]} arguments_ */
 const node = (name, arguments_) => run(name, process.execPath, arguments_);
 const parsedConcurrency = Number(process.env.OPENRELAY_TEST_CONCURRENCY);
 const concurrency =
@@ -73,20 +77,33 @@ const checkRelease = scope !== 'browser' && (!shard || index === 1);
 try {
   // An interrupted new run must never leave the previous run's success in place.
   await saveReport();
+  report.node = process.version;
+  if (existsSync('.git')) {
+    /** @param {...string} args */
+    const git = (...args) => spawnSync('git', args, { encoding: 'utf8' });
+    const head = git('rev-parse', 'HEAD'),
+      status = git('status', '--porcelain');
+    if (!head.status && head.stdout) report.commit = head.stdout.trim();
+    if (status.status === 0) report.dirty = Boolean(status.stdout);
+  }
   // Cheapest checks first: lint, then the build (which type-checks src/ with tsc).
   if (checkRelease) await node('lint', [npm, 'run', 'lint']);
   await node('native build', [npm, 'run', 'build:server']);
+  report.source_sha256 = fingerprint(true);
   if (scope !== 'browser')
     await node('unit and API contracts', [...testArgs, 'tests/core/**/*.test.mjs']);
   if (scope !== 'core')
     await node('browser journeys', [...testArgs, 'tests/browser/**/*.test.mjs']);
   if (checkRelease) {
     await run('release package', 'python3', ['scripts/package-server.py']);
+    report.package = JSON.parse(await readFile('dist/runtime/manifest.json', 'utf8'));
     await node('packaged server smoke test', [
       'scripts/smoke-server-package.mjs',
       'dist/runtime/openrelay-server.tar.gz',
     ]);
   }
+  if (report.source_sha256 !== fingerprint(true))
+    throw new Error('Verification inputs changed during the run. Rebuild and verify again.');
   report.status = 'passed';
 } catch (error) {
   report.status = 'failed';

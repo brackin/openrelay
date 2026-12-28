@@ -5,7 +5,12 @@ import { readFile, readdir, access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { readProfile, profileHomes, profileDirectory } from '../scripts/shared/private-profile.mjs';
+import {
+  conflictingOverrides,
+  readProfile,
+  profileHomes,
+  profileDirectory,
+} from '../scripts/shared/private-profile.mjs';
 import { prepareTransport } from '../scripts/shared/transport.mjs';
 import {
   onboard,
@@ -42,18 +47,22 @@ function clientLayout() {
 async function applyProfile(args, optionTokens) {
   const profileOptions = optionTokens.filter(({ value }) => value === '--profile');
   if (profileOptions.length > 1) throw new Error('Select one --profile AGENT_ID.');
-  const profileAt = profileOptions[0]?.index ?? -1;
-  if (profileAt === -1) return;
+  if (!profileOptions.length) return;
+  const profileAt = profileOptions[0].index;
   const id = args[profileAt + 1];
   if (!/^agt_[A-Za-z0-9_]+$/.test(id || ''))
     throw new Error('Provide a valid agent ID after --profile.');
-  if (process.env.OPENRELAY_CONFIG) {
-    const saved = await readProfile(process.env.OPENRELAY_CONFIG);
-    if (saved?.principal_id !== id)
-      throw Error(
-        'The explicit private configuration belongs to a different Agent. It was not replaced.',
-      );
-  } else process.env.OPENRELAY_CONFIG = join(await profileDirectory(id), 'config.json');
+  const path = process.env.OPENRELAY_CONFIG || join(await profileDirectory(id), 'config.json');
+  const saved = await readProfile(path);
+  if (!saved || saved.principal_id !== id)
+    throw Error(
+      'The selected profile is missing or belongs to a different Agent. It was not replaced.',
+    );
+  if (conflictingOverrides(saved))
+    throw Error(
+      'Connection overrides conflict with the selected profile. Clear OPENRELAY_URL and OPENRELAY_TOKEN.',
+    );
+  process.env.OPENRELAY_CONFIG = path;
   args.splice(profileAt, 2);
   return id;
 }
@@ -63,7 +72,7 @@ async function applyProfile(args, optionTokens) {
  */
 async function savedProfiles(name) {
   const profiles = join(homedir(), '.config', name);
-  let entries = [];
+  /** @type {string[]} */ let entries = [];
   try {
     entries = await readdir(profiles);
   } catch (e) {
@@ -235,7 +244,10 @@ function clientEntry(args, layout) {
  */
 async function listenCommand(args) {
   try {
-    printJSON(await automation(args.slice(1), { cli: resolve(process.argv[1]) }));
+    const result = await automation(args.slice(1), { cli: resolve(process.argv[1]) });
+    printJSON(result);
+    if (args[1] === 'run' && result && 'success' in result && result.success === false)
+      process.exitCode = 1;
   } catch (e) {
     console.error(e.message);
     process.exitCode = 1;

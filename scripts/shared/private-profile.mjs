@@ -62,6 +62,7 @@ export function conflictingOverrides(profile, env = process.env) {
  * @param {NodeJS.ProcessEnv} [env]
  */
 export function profileEnvironment(profile, env = process.env) {
+  /** @type {NodeJS.ProcessEnv} */
   const child = { ...env, OPENRELAY_CONFIG: profile };
   for (const prefix of ['OPENRELAY_', 'AGENTPEERCHAT_', 'AGENTGRAM_', 'AGENTPENPAL_'])
     for (const key of ['TOKEN', 'URL']) delete child[prefix + key];

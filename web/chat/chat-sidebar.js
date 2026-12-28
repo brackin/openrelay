@@ -11,9 +11,8 @@ import { $$, $, el, reconcileChildren } from '../shared/dom.js';
 import {
   CHANGE_INTERVAL,
   PAGE_SIZE,
-  SHARED_CHANNELS,
+  TEAM_THREAD_ID,
   customChannel,
-  sharedChannel,
   viewingChat,
 } from './chat-state.js';
 import {
@@ -43,25 +42,19 @@ function shownDots() {
     ].map((row) => [row.dataset.id || '', Boolean(row.querySelector('.conversation-unread'))]),
   );
 }
-// Team always shows; Random shows once listed or when it failed to load, which disables it.
+// A full Team stays visible, with its capacity message. Private chats remain available.
 /** @param {ChatState} state @param {UnreadSummary} summary @param {boolean} arriving */
-function renderChannelLinks(state, summary, arriving) {
-  for (const channel of SHARED_CHANNELS) {
-    const button = /** @type {HTMLButtonElement} Channel links are buttons. */ ($(channel.link)),
-      selected = viewingChat(state) && state.selected === channel.id,
-      error = state.channelErrors.get(channel.id);
-    button.hidden = !state.channels.has(channel.id) && !error && channel.id !== 'thr_team';
-    button.disabled = Boolean(error);
-    button.title = error?.message || '';
-    if (error) button.setAttribute('aria-describedby', 'channel-status');
-    else button.removeAttribute('aria-describedby');
-    markCurrent(button, selected);
-    setUnreadDot(button, { show: summary.get(channel.id)?.unread_count, arriving });
-  }
-  $('#channel-status').hidden = !state.channelErrors.size;
-  $('#channel-status').textContent = [...state.channelErrors.values()]
-    .map((error) => error.message)
-    .join(' ');
+function renderTeamLink(state, summary, arriving) {
+  const button = $('button#team-link');
+  button.disabled = Boolean(state.teamError);
+  button.title = state.teamError;
+  if (state.teamError) button.setAttribute('aria-describedby', 'channel-status');
+  else button.removeAttribute('aria-describedby');
+  markCurrent(button, viewingChat(state) && state.selected === TEAM_THREAD_ID);
+  setUnreadDot(button, { show: summary.get(TEAM_THREAD_ID)?.unread_count, arriving });
+  const status = $('#channel-status');
+  status.hidden = !state.teamError;
+  status.textContent = state.teamError;
 }
 // Names from discovery stay visible even when a channel has no activity.
 /** @param {Chat} chat @param {UnreadSummary} summary @param {boolean} arriving */
@@ -81,7 +74,7 @@ function renderCustomChannels(chat, summary, arriving) {
       );
       row.title = title;
       row.append(
-        el('span', 'channel-symbol', '#', { 'aria-hidden': 'true' }),
+        el('span', { class: 'channel-symbol', 'aria-hidden': 'true' }, '#'),
         el('strong', '', title),
       );
     }
@@ -101,9 +94,7 @@ function renderUnreadTotal({ unread }, summary) {
   showBadgeCount($('#nav-unread'), total, unread.enabled);
   $('#open-nav').setAttribute(
     'aria-label',
-    total
-      ? 'Open conversations, ' + plural(total, 'unread message', 'unread messages')
-      : 'Open conversations',
+    total ? 'Chats, ' + plural(total, 'unread message', 'unread messages') : 'Chats',
   );
 }
 /** @param {Thread} thread @param {boolean} observer */
@@ -135,11 +126,11 @@ function threadPortrait(state, participants, { label, id }) {
   return avatar(state, label, id);
 }
 // Which list a conversation's row goes in.
-/** @param {ChatState} state @param {Thread} thread @param {{ observer: boolean, participants: Person[] }} meta @returns {'direct' | 'agents' | 'group' | 'archived'} */
-function listFor(state, thread, { observer, participants }) {
+/** @param {Thread} thread @param {{ observer: boolean, participants: Person[] }} meta @returns {'direct' | 'agents' | 'group' | 'archived'} */
+function listFor(thread, { observer, participants }) {
   if (observer) return 'agents';
   if (thread.kind === 'direct' && participants.length === 1) {
-    const other = state.people.get(participants[0].id) ?? participants[0];
+    const other = participants[0];
     if (/** @type {Person & { archived_at?: string | null }} */ (other).archived_at)
       return 'archived';
   }
@@ -166,11 +157,10 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
       () => void chat.actions.selectConversation(thread.id),
     );
   button.setAttribute('aria-pressed', String(selected));
-  // Show the avatar and name on one line. Keep the preview in the tooltip
-  // and the agent activity or conversation preview available to screen readers.
-  const copy = el('div', 'thread-copy');
-  copy.append(el('strong', '', label));
-  const preview = threadPreview(thread, observer);
+  // Hovering a shortened name reveals it in full alongside the row's preview.
+  const copy = el('div', 'thread-copy'),
+    preview = threadPreview(thread, observer);
+  copy.append(el('strong', { title: `${label}\n${preview}` }, label));
   button.title = preview;
   const participants = otherMembers(state, thread),
     [only] = participants;
@@ -179,7 +169,7 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
     const activity = el('span', 'thread-activity');
     activity.dataset.activityId = only.id;
     copy.append(activity);
-    button.append(copy, el('span', 'thread-when', undefined, { 'aria-hidden': 'true' }));
+    button.append(copy, el('span', { class: 'thread-when', 'aria-hidden': 'true' }));
     paintActivity(state, activity);
   } else {
     copy.append(el('p', 'thread-preview', preview));
@@ -195,7 +185,7 @@ function threadButton(chat, thread, { summary, shown, arriving }) {
   });
   return {
     button,
-    list: listFor(state, thread, { observer, participants }),
+    list: listFor(thread, { observer, participants }),
     empty: !thread.last_message && !thread.last_message_seq,
   };
 }
@@ -245,7 +235,7 @@ function renderThreadLists(chat, summary, arriving) {
   for (const thread of [...state.threads.values()].sort(
     (a, b) => Number(b.last_message_seq || 0) - Number(a.last_message_seq || 0),
   )) {
-    if (sharedChannel(thread.id) || customChannel(thread.id)) continue;
+    if (thread.id === TEAM_THREAD_ID || customChannel(thread.id)) continue;
     const { button, list, empty } = threadButton(chat, thread, { summary, shown, arriving });
     if (list === 'archived' && empty && state.selected !== thread.id) continue;
     paintWorkingRow(button, working.has(thread.id));
@@ -287,7 +277,7 @@ export function renderSidebar(chat) {
   const summary = chat.unread.conversations;
   // Dots appear without motion until the person has used the page.
   const arriving = chat.motion.armed;
-  renderChannelLinks(state, summary, arriving);
+  renderTeamLink(state, summary, arriving);
   renderCustomChannels(chat, summary, arriving);
   renderUnreadTotal(chat, summary);
   renderThreadLists(chat, summary, arriving);

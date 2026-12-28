@@ -3,6 +3,7 @@
 import * as z from 'zod/v4';
 import { principalKind, type Env, type Principal } from '../types';
 import { conversationAccess, readableBy } from './conversation-access';
+import { checkVersion } from '../write-receipts';
 import { fail } from '../security';
 import { decodeMessage, isMessageRow, messagePage, messageHistory } from '../store';
 import { peerReads, recordMessageReads } from '../messages/read-receipts';
@@ -16,6 +17,7 @@ import {
   flagValue,
   identifier,
   limit,
+  ifMatch,
   operation,
   provideOnce,
   historyQuery,
@@ -98,7 +100,7 @@ function catchUpContext(env: Env, root: ReturnType<typeof rootAccess>, viewer: s
 
 const topicAccess = {
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
 } as const;
 const catchUp = operation({
@@ -190,6 +192,53 @@ const catchUp = operation({
   },
 });
 
+// Viewer-specific follow and read state comes from the same snapshot as the topic revision.
+function topicState(env: Env, p: Principal, root: ReturnType<typeof rootAccess>) {
+  const state = one(
+    env.DB,
+    shape({
+      following_revision: num,
+      topic_revision: num,
+      last_seq: num,
+      closed_at: maybe(text),
+      following: num,
+      read_seq: num,
+    }),
+    `SELECT COALESCE((SELECT revision FROM topic_versions WHERE root=?),0) topic_revision,${latestSequence} AS last_seq,
+        (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at,
+        COALESCE((SELECT revision FROM topic_followers WHERE topic_root_id=? AND principal_id=?),0) AS following_revision,
+        EXISTS(SELECT 1 FROM topic_followers WHERE topic_root_id=? AND principal_id=? AND following<>0) AS following,
+        COALESCE((SELECT read_seq FROM topic_read_state WHERE topic_root_id=? AND principal_id=?),0) AS read_seq`,
+    root.id,
+    root.seq,
+    root.id,
+    root.id,
+    root.id,
+    p.id,
+    root.id,
+    p.id,
+    root.id,
+    p.id,
+  );
+  const {
+    topic_revision = 0,
+    following_revision = 0,
+    following,
+    last_seq = root.seq,
+    read_seq = 0,
+    closed_at = null,
+  } = state ?? {};
+  return {
+    topic_revision,
+    ...(following_revision > 0 ? { following_revision } : {}),
+    following: following === 1,
+    last_seq,
+    read_seq,
+    peer_reads: peerReads(env.DB, p.id, root.thread_id, root.id),
+    ...(closed_at === null ? {} : { closed_at }),
+  };
+}
+
 const readTopic = operation({
   client: 'read_topic',
   ...topicAccess,
@@ -227,31 +276,14 @@ const readTopic = operation({
       WHERE f.topic_root_id=? AND f.following=1 ORDER BY p.created_at,p.id`,
           root.id,
         );
-    const state = one(
-      env.DB,
-      shape({ last_seq: num, closed_at: maybe(text), following: num, read_seq: num }),
-      `SELECT ${latestSequence} AS last_seq,
-        (SELECT closed_at FROM closed_topics WHERE topic_root_id=?) AS closed_at,
-        EXISTS(SELECT 1 FROM topic_followers WHERE topic_root_id=? AND principal_id=? AND following<>0) AS following,
-        COALESCE((SELECT read_seq FROM topic_read_state WHERE topic_root_id=? AND principal_id=?),0) AS read_seq`,
-      root.seq,
-      root.id,
-      root.id,
-      root.id,
-      p.id,
-      root.id,
-      p.id,
-    );
+    const { topic_revision, ...state } = topicState(env, p, root);
     const result = {
+      ...(p.kind === 'owner' ? { topic_revision } : {}),
       root: withMessageMetadata(env, p, [decodeMessage(root)])[0],
       thread_id: root.thread_id,
       ...withPageMetadata(env, p, page),
       followers,
-      following: state?.following === 1,
-      last_seq: state?.last_seq ?? root.seq,
-      read_seq: state?.read_seq ?? 0,
-      peer_reads: peerReads(env.DB, p.id, root.thread_id, root.id),
-      ...(state?.closed_at == null ? {} : { closed_at: state.closed_at }),
+      ...state,
       ...ownerQuestionField(env, root.id),
     };
     const output = projectMessagePage(env, result, query.compact);
@@ -261,7 +293,9 @@ const readTopic = operation({
 });
 
 const followTopic = operation({
+  once: true,
   client: 'follow_topic',
+  headers: ifMatch('following_revision, or 0 if absent'),
   ...topicAccess,
   mcp: {
     readOnly: false,
@@ -269,8 +303,15 @@ const followTopic = operation({
     description:
       'Save or remove a group topic-following preference for context and navigation; direct conversations do not support following. ' +
       'Following does not change message recipients, wake requests or reading permission.',
-    args: { topic_root_id: identifier, following: z.boolean() },
+    args: {
+      topic_root_id: identifier,
+      following: z.boolean(),
+      expected_revision: z.int().nonnegative().optional(),
+      idempotency_key: z.string().optional(),
+    },
     request: (args) => ({
+      ...(args.expected_revision !== undefined ? { expected: String(args.expected_revision) } : {}),
+      ...(args.idempotency_key !== undefined ? { key: args.idempotency_key } : {}),
       params: { id: args.topic_root_id },
       body: { following: args.following },
     }),
@@ -287,14 +328,25 @@ const followTopic = operation({
     'Updates only the caller’s context preference. Following does not select notification or inbox recipients. Messages use explicit recipients, Everyone, or the replied-to author. ' +
     'Reading permission and older deliveries are unchanged.',
   responses: z.object({ topic_root_id: id, following: z.boolean() }),
-  run({ env, p }, { params, body: { following } }) {
+  run({ env, p, request }, { params, body: { following } }) {
     const root = rootAccess(env, params.id, p);
     if (conversationAccess(env, root.thread_id, p).kind === 'direct')
       fail(400, 'invalid_thread_kind', 'Following is available for group topics only.');
+    if (request.headers.has('If-Match'))
+      checkVersion(
+        request,
+        one(
+          env.DB,
+          shape({ revision: num }),
+          'SELECT revision FROM topic_followers WHERE topic_root_id=? AND principal_id=?',
+          root.id,
+          p.id,
+        )?.revision ?? 0,
+      );
     run(
       env.DB,
-      `INSERT INTO topic_followers(topic_root_id,principal_id,following) VALUES (?,?,?)
-      ON CONFLICT(topic_root_id,principal_id) DO UPDATE SET following=excluded.following`,
+      `INSERT INTO topic_followers(topic_root_id,principal_id,following,revision) VALUES (?,?,?,1)
+      ON CONFLICT(topic_root_id,principal_id) DO UPDATE SET following=excluded.following,revision=revision+1 WHERE following<>excluded.following`,
       root.id,
       p.id,
       following ? 1 : 0,

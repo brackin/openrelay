@@ -8,7 +8,7 @@ import { supervise, serveChecks } from './process.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
 import { startEventStream } from './event-stream.mjs';
-import { backoff, pause } from '../shared/private-state.mjs';
+import { backoff, pause, writeState } from '../shared/private-state.mjs';
 import { readJSON, locked, connectionEnv } from './context.mjs';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
@@ -49,8 +49,9 @@ function deliveries(stopped, check) {
         wake = new AbortController();
         try {
           const value = await check();
-          retry = value?.skipped ? 1000 : null;
-          if (!value?.skipped) failures = 0;
+          const skipped = value?.skipped;
+          retry = skipped || value?.more_available ? 1000 : null;
+          if (!skipped) failures = 0;
         } catch (error) {
           // Only a person can settle an interrupted turn. Checking again soon would not help.
           retry = error instanceof InterruptedTurn ? null : backoff(failures++, 1000, 60000);
@@ -99,6 +100,12 @@ export async function watch(ctx, runCheck) {
       env: ctx.env,
       signal: controller.signal,
       onWork: delivery.request,
+      onIssue: (issue) =>
+        writeState(ctx.at('stream.json'), {
+          principal_id: ctx.identity.principal_id,
+          url: ctx.identity.url,
+          issue,
+        }),
     });
     // Keep the resident watch process alive until SIGTERM/SIGINT even when SSE is unsupported
     // or disabled and no native runtime socket holds a ref'd handle.

@@ -1,7 +1,7 @@
 // @ts-check
 // Bounded metadata batches for read receipts and reactions, and the one refresh loop that
 // fetches them.
-import { unauthorized } from '../shared/api-client.js';
+import { isRecord, unauthorized } from '../shared/api-client.js';
 
 export const METADATA_BATCH_SIZE = 50;
 
@@ -50,14 +50,18 @@ export function metadataIds(newest, visible, rotation) {
  * @param {number} rotation
  */
 export function messageMetadataBatches(elements, prefix, rotation) {
+  /** @type {Map<string, Map<string, NonNullable<ReturnType<typeof metadataRow>>>>} */
   const grouped = new Map();
   for (const element of elements) {
     const row = metadataRow(element, prefix);
     if (!row) continue;
-    if (!grouped.has(row.threadId)) grouped.set(row.threadId, new Map());
-    const messages = grouped.get(row.threadId),
-      previous = messages.get(row.id);
-    messages.set(row.id, { id: row.id, seq: row.seq, visible: row.visible || previous?.visible });
+    let messages = grouped.get(row.threadId);
+    if (!messages) {
+      messages = new Map();
+      grouped.set(row.threadId, messages);
+    }
+    if (messages.get(row.id)?.visible) row.visible = true;
+    messages.set(row.id, row);
   }
   return [...grouped].map(([threadId, messages]) => {
     const all = [...messages.values()].sort((a, b) => b.seq - a.seq);
@@ -67,12 +71,14 @@ export function messageMetadataBatches(elements, prefix, rotation) {
   });
 }
 
-/** @param {BatchOptions} options @param {(id:string) => boolean} skip */
+/** @template T @param {BatchOptions<T>} options @param {(id:string) => boolean} skip */
 function metadataCache({ merge, rows, prefix }, skip) {
+  /** @type {Map<string, T>} */
   const cache = new Map();
   /** @type {Set<string>} */
   const failed = new Set();
   // Missing metadata must not remove a known result, including a previous read receipt.
+  /** @param {string} id @param {unknown} item */
   function update(id, item) {
     const previous = cache.get(id);
     const next = merge(item, previous);
@@ -87,10 +93,13 @@ function metadataCache({ merge, rows, prefix }, skip) {
     return true;
   }
 
-  /** @param {string[]} ids @param {any} data @param {Set<string>} changed */
+  /** @param {string[]} ids @param {unknown} data @param {Set<string>} changed */
   function applyBatch(ids, data, changed) {
-    const items = Array.isArray(data?.items) ? data.items : [];
-    const byId = new Map(items.map((item) => [item?.message_id, item]));
+    const items = isRecord(data) && Array.isArray(data.items) ? data.items : [];
+    /** @type {Map<string, unknown>} */
+    const byId = new Map();
+    for (const item of items)
+      if (isRecord(item) && typeof item.message_id === 'string') byId.set(item.message_id, item);
     let complete = true;
     for (const id of ids) {
       if (skip(id)) {
@@ -105,11 +114,14 @@ function metadataCache({ merge, rows, prefix }, skip) {
   // Select before filtering. An older cached row may have missed a read while
   // hidden or outside the previous rotating page. Never reuse it on return.
   /** @param {{threadId: string, ids: string[]}[]} page @param {Coverage | null} previous
-   * @param {RefreshOptions} options */
+   * @param {RefreshOptions<T>} options */
   function needed(page, previous, { revision, canReuse }) {
     if (!canReuse || !previous || previous.revision !== revision) return page;
-    const missing = (id) =>
-      !previous.ids.has(id) || failed.has(id) || !cache.has(id) || !canReuse(cache.get(id));
+    /** @param {string} id */
+    const missing = (id) => {
+      const item = cache.get(id);
+      return !previous.ids.has(id) || failed.has(id) || !item || !canReuse(item);
+    };
     return page
       .map(({ threadId, ids }) => ({ threadId, ids: ids.filter(missing) }))
       .filter((batch) => batch.ids.length);
@@ -130,7 +142,7 @@ function metadataCache({ merge, rows, prefix }, skip) {
 }
 
 /** @typedef {{ revision: string, ids: Set<string> }} Coverage */
-/** @typedef {{ revision?: string, canReuse?: (item: any) => boolean }} RefreshOptions */
+/** @template T @typedef {{ revision?: string, canReuse?: (item: T) => boolean }} RefreshOptions */
 /** @param {string} kind @param {{ threadId: string, ids: string[] }} batch */
 function metadataUrl(kind, { threadId, ids }) {
   return `/threads/${encodeURIComponent(threadId)}/${kind}?message_ids=${ids.map(encodeURIComponent).join(',')}`;
@@ -139,10 +151,11 @@ function metadataUrl(kind, { threadId, ids }) {
 /**
  * One bounded read per conversation. A missing or malformed item leaves the last
  * good value in place. Only changed values and availability changes need paint.
+ * @template T
  * @typedef {{ api: import('../shared/api-client.js').Api, kind: string, prefix: string, rows: () => HTMLElement[],
- *   merge: (item:any, previous:any) => any, busy?: (id:string) => boolean, paint: (ids:Set<string>) => void }} BatchOptions
- * @param {BatchOptions} options
+ *   merge: (item:unknown, previous:T | undefined) => T | null, busy?: (id:string) => boolean, paint: (ids:Set<string>) => void }} BatchOptions
  */
+/** @template T @param {BatchOptions<T>} options */
 export function createMetadataBatcher(options) {
   const { api, kind, prefix, rows, busy, paint } = options;
   // Each in-flight read owns a set of IDs superseded by a local write.
@@ -154,7 +167,7 @@ export function createMetadataBatcher(options) {
   const { cache, failed, applyBatch, needed, needsRefresh } = metadataCache(options, (id) =>
     Boolean(pending?.has(id) || busy?.(id)),
   );
-  /** @param {{ids: string[]}[]} batches @param {PromiseSettledResult<any>[]} responses */
+  /** @param {{ids: string[]}[]} batches @param {PromiseSettledResult<unknown>[]} responses */
   function applyResponses(batches, responses) {
     let complete = true;
     const changed = new Set();
@@ -167,7 +180,7 @@ export function createMetadataBatcher(options) {
     if (changed.size) paint(changed);
     return complete;
   }
-  /** @param {RefreshOptions} options */
+  /** @param {RefreshOptions<T>} options */
   async function refresh(options = {}) {
     if (pending) return false;
     const page = document.hidden ? [] : messageMetadataBatches(rows(), prefix, rotation);

@@ -31,7 +31,7 @@ function wakeEvidence(data) {
 /**
  * @typedef {{ supported: boolean | null, configured: boolean | null, state: string | null, last_accepted_at: string | null, processing_verified: false, verification: null }} WakeEvidence
  * @typedef {{ ok: boolean, connected: boolean, state: string, client: Awaited<ReturnType<typeof clientMetadata>> & { update_guidance: ReturnType<typeof updateGuidance>, update_available?: boolean | null },
- *   server: { version: string | null }, features: object, checks: { id: string, status: string, message: string }[], next: string[],
+ *   server: { version: string | null, revision?: string }, features: object, checks: { id: string, status: string, message: string }[], next: string[],
  *   agent?: { id: string, name: string }, pending?: boolean, wake?: WakeEvidence,
  *   receiving?: { mode: string, verified: boolean, [detail: string]: unknown } }} DoctorReport
  * @typedef {import('./session.mjs').Session['request']} Request
@@ -142,6 +142,17 @@ function versionMessage(difference) {
     ? 'The active CLI is older than the server.'
     : 'The active CLI is at least as recent as the server.';
 }
+/** Only publish the version and a validated content hash from the status response.
+ * @param {{version?: unknown, revision?: unknown}} remote */
+function serverRelease(remote) {
+  const name = version(remote.version);
+  if (!name) throw Error('Invalid server version');
+  const revision = remote.revision;
+  return typeof revision === 'string' && /^[0-9a-f]{64}$/.test(revision)
+    ? { version: name, revision }
+    : { version: name };
+}
+
 /**
  * Compares the active CLI's version with the server's.
  * @param {Diagnosis} report
@@ -150,11 +161,8 @@ function versionMessage(difference) {
  */
 async function checkVersions({ result, check, advise }, status, clientVersion) {
   try {
-    const remote = await status,
-      serverVersion = version(remote?.version);
-    if (!serverVersion) throw Error('Invalid server version');
-    result.server.version = serverVersion;
-    const difference = compareVersions(clientVersion, serverVersion);
+    result.server = serverRelease(await status);
+    const difference = compareVersions(clientVersion, result.server.version);
     const older = difference !== null && difference < 0;
     result.client.update_available = difference === null ? null : older;
     check('versions', difference === null || older ? 'warn' : 'pass', versionMessage(difference));
@@ -251,7 +259,10 @@ function checkManualReceiving({ result, check, advise }) {
     'Follow the installed skill to verify the chosen native schedule, configure receiving once, or retain manual mode.',
   );
 }
-/** The listener's latest check finished (or ran) longer ago than twice its interval, with slack. */
+/** @typedef {Awaited<ReturnType<typeof import('../listener/status.mjs').status>>} ListenerStatus */
+/** The listener's latest check finished (or ran) longer ago than twice its interval, with slack.
+ * @param {ListenerStatus} status @param {number} now
+ */
 function staleListener(status, now) {
   const latest = status.last_check;
   const time = Date.parse(latest?.model_finished_at || latest?.checked_at || '');
@@ -260,13 +271,17 @@ function staleListener(status, now) {
     now - time > Math.max(120, (status.interval_seconds || 1800) * 2 + 1980) * 1000
   );
 }
-/** A finished model turn that acknowledged work. */
+/** A finished model turn that acknowledged work.
+ * @param {ListenerStatus['last_model_check']} model
+ */
 const acknowledgedTurn = (model) =>
   model?.success === true &&
   model?.model_started === true &&
   model.acknowledged > 0 &&
   Number.isFinite(Date.parse(model.model_finished_at || ''));
-/** The first problem with an installed listener, in diagnostic priority order. */
+/** The first problem with an installed listener, in diagnostic priority order.
+ * @param {ListenerStatus} status @param {number} now
+ */
 function listenerProblem(status, now) {
   if (!status.active || !status.enabled)
     return {
@@ -289,6 +304,7 @@ function listenerProblem(status, now) {
 /**
  * A new turn can be running while a previous turn proves successful processing.
  * @returns {{ mode: 'needs_attention' | 'checking' | 'verified' | 'unverified', verified: boolean, message: string, next?: string }}
+ * @param {ListenerStatus} status @param {number} now
  */
 function listenerOutcome(status, now) {
   const problem = listenerProblem(status, now);
@@ -313,21 +329,30 @@ function listenerOutcome(status, now) {
         message: 'The listener is active, but successful message processing has not been verified.',
       };
 }
-/**
- * Receiving through an installed CLI listener.
- * @param {Diagnosis} report
- */
-function checkListenerReceiving({ result, check, advise }, status, now) {
-  const { mode, verified, message, next } = listenerOutcome(status, now);
-  result.receiving = {
-    mode,
-    verified,
+/** @param {ListenerStatus} status */
+function listenerDetails(status) {
+  return {
     task_id: status.task_id,
     interval_seconds: status.interval_seconds,
     last_check_at: status.last_check?.checked_at || null,
     last_model_at: status.last_model_check?.model_finished_at || null,
     delivery_mode: status.delivery_mode || 'independent',
   };
+}
+/**
+ * Receiving through an installed CLI listener.
+ * @param {Diagnosis} report
+ * @param {ListenerStatus} status @param {number} now
+ */
+function checkListenerReceiving({ result, check, advise }, status, now) {
+  const { mode, verified, message, next } = listenerOutcome(status, now);
+  if (status.realtime?.issue)
+    check(
+      'realtime',
+      'warn',
+      'Realtime delivery is unavailable. Periodic checks continue. Inspect listen status.',
+    );
+  result.receiving = { mode, verified, ...listenerDetails(status) };
   check('receiving', mode === 'needs_attention' ? 'fail' : verified ? 'pass' : 'warn', message);
   if (next !== undefined) advise(next);
 }

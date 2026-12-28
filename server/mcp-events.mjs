@@ -9,7 +9,6 @@ import {
   denied,
   parameters,
   listEvents,
-  signedHeaders,
   checkEcho,
   verificationFailure,
   EVENT,
@@ -21,6 +20,7 @@ import { COALESCE_MS as COALESCE, activeStates } from './outbox.mjs';
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
  * @typedef {import('./mcp-event-delivery.mjs').Binding} Binding
  * @typedef {import('./mcp-event-protocol.mjs').Target} Target
+ * @typedef {{principalId:string, tokenId:string, origin:string, expected?:string|null, requestKey?:string|null}} EventContext
  * @typedef {ReturnType<typeof renewal>} Renewal
  * @typedef {Renewal & { binding: Binding, id: string, prior: QueueRow | undefined, target: Target, cached: boolean }} Subscription
  */
@@ -85,7 +85,7 @@ export class McpEventsService extends McpEventDelivery {
   }
   /**
    * The caller's valid access key, bound to its OAuth grant when it has one.
-   * @param {any} context @returns {Binding}
+   * @param {EventContext} context @returns {Binding}
    */
   binding(context) {
     if (
@@ -112,7 +112,7 @@ export class McpEventsService extends McpEventDelivery {
     if (!this.authorized(binding)) denied();
     return binding;
   }
-  /** @param {any} context @param {unknown} [params] */
+  /** @param {EventContext} context @param {unknown} [params] */
   async list(context, params = {}) {
     this.binding(context);
     return listEvents(params);
@@ -135,35 +135,6 @@ export class McpEventsService extends McpEventDelivery {
       denied();
     return { id, prior };
   }
-  /**
-   * Verification POSTs a challenge signed with the new secret only, and reads the echo. The
-   * fetcher applies the time limit; the controller lets close() stop it.
-   * @param {{ id: string, url: string, secret: string }} subscription @param {string} body @param {string} eventId
-   */
-  async request(subscription, body, eventId) {
-    const controller = new AbortController();
-    this.controllers.add(controller);
-    try {
-      return await this.fetcher(subscription.url, {
-        method: 'POST',
-        redirect: 'error',
-        signal: controller.signal,
-        headers: signedHeaders(
-          {
-            id: eventId,
-            subscriptionId: subscription.id,
-            secret: subscription.secret,
-            previous: null,
-            body,
-          },
-          this.clock(),
-        ),
-        body,
-      });
-    } finally {
-      this.controllers.delete(controller);
-    }
-  }
   /** @param {Binding} binding @param {string} id @param {Target} target */
   async verify(binding, id, target) {
     this.reserveVerification(binding.principal_id);
@@ -171,7 +142,11 @@ export class McpEventsService extends McpEventDelivery {
       body = JSON.stringify({ type: 'verification', challenge });
     let response;
     try {
-      response = await this.request({ ...target, id }, body, 'verification_' + randomUUID());
+      response = await this.requestVerification(
+        { ...target, id },
+        body,
+        'verification_' + randomUUID(),
+      );
       await checkEcho(response, challenge);
     } catch (error) {
       throw verificationFailure(error);
@@ -207,12 +182,32 @@ export class McpEventsService extends McpEventDelivery {
         'Callback verification is temporarily rate limited.',
       );
   }
-  /** @param {any} context @param {unknown} params */
+  /**
+   * @param {EventContext} context
+   * @param {'subscribe'|'unsubscribe'} action
+   * @param {{target: unknown,prior:QueueRow|undefined}} change
+   */
+  checkChange(context, action, { target, prior }) {
+    const { requestKey, expected, principalId } = context;
+    if (expected != null && expected !== (prior?.revision ?? '0'))
+      throw new McpEventError(-32000, 'version_conflict', 'Subscription changed.');
+    if (requestKey == null) return;
+    if (!requestKey.trim() || requestKey.length > 160)
+      throw new McpEventError(-32602, 'invalid_key', 'Invalid operation key.');
+    const saved = this.db
+      .prepare(
+        'INSERT OR IGNORE INTO write_receipts(actor,operation,request_key,request_hash) VALUES(?,?,?,?)',
+      )
+      .run(principalId, 'events/' + action, hash(requestKey), hash(JSON.stringify(target)));
+    if (!saved.changes)
+      throw new McpEventError(-32000, 'operation_applied', 'This operation key was already used.');
+  }
+  /** @param {EventContext} context @param {unknown} params */
   async subscribe(context, params) {
     const target = parameters(params, true);
     return this.exclusive(context?.principalId, () => this.subscribeNow(context, target));
   }
-  /** @param {any} context @param {Target} target */
+  /** @param {EventContext} context @param {Target} target */
   async subscribeNow(context, target) {
     const binding = this.binding(context),
       stamp = this.clock();
@@ -231,6 +226,7 @@ export class McpEventsService extends McpEventDelivery {
     const plan = renewal(prior, target, this.clock());
     const subscription = { binding, id, prior, target, cached, ...plan };
     tx(this.db, () => {
+      this.checkChange(context, 'subscribe', subscription);
       this.checkUnchanged(id, prior);
       this.saveSubscription(subscription);
       this.db
@@ -238,7 +234,15 @@ export class McpEventsService extends McpEventDelivery {
         .run(binding.principal_id);
       this.queueSubscription(subscription);
     });
-    return { id, refreshBefore: iso(plan.expires), cursor: null, truncated: false };
+    return {
+      ...(context.requestKey || context.expected
+        ? { _meta: { 'openrelay/revision': plan.revision } }
+        : {}),
+      id,
+      refreshBefore: iso(plan.expires),
+      cursor: null,
+      truncated: false,
+    };
   }
   // Expired or revoked connections must not reserve callback identities or
   // exhaust the small per-agent quota forever. Never evict a valid owner.
@@ -353,17 +357,20 @@ export class McpEventsService extends McpEventDelivery {
         releaseLease: Number(rotated || revived),
       });
   }
-  /** @param {any} context @param {unknown} params */
+  /** @param {EventContext} context @param {unknown} params */
   async unsubscribe(context, params) {
     const target = parameters(params, false);
     return this.exclusive(context?.principalId, async () => {
       const binding = this.binding(context),
-        { id } = this.owned(binding, target.url);
-      this.db
-        .prepare(
-          'DELETE FROM mcp_event_subscriptions WHERE id=? AND principal_id=? AND binding_kind=? AND binding_id=?',
-        )
-        .run(id, binding.principal_id, binding.binding_kind, binding.binding_id);
+        { id, prior } = this.owned(binding, target.url);
+      tx(this.db, () => {
+        this.checkChange(context, 'unsubscribe', { target, prior });
+        this.db
+          .prepare(
+            'DELETE FROM mcp_event_subscriptions WHERE id=? AND principal_id=? AND binding_kind=? AND binding_id=?',
+          )
+          .run(id, binding.principal_id, binding.binding_kind, binding.binding_id);
+      });
       return {};
     });
   }
@@ -395,48 +402,56 @@ export class McpEventsService extends McpEventDelivery {
         'The app accepted the inbox signal. Messages remain pending until the agent acknowledges handling them.',
     };
   }
-  /** @param {string} principal @param {string | null} [id] */
-  async disconnect(principal, id) {
+  /** @param {string} principal @param {string | null} [id] @param {()=>void} [approve] */
+  async disconnect(principal, id, approve) {
     return this.exclusive(principal, async () => {
-      this.db
-        .prepare('DELETE FROM mcp_event_subscriptions WHERE principal_id=? AND (? IS NULL OR id=?)')
-        .run(principal, id || null, id || null);
+      tx(this.db, () => {
+        approve?.();
+        this.db
+          .prepare(
+            'DELETE FROM mcp_event_subscriptions WHERE principal_id=? AND (? IS NULL OR id=?)',
+          )
+          .run(principal, id || null, id || null);
+      });
       return this.status(principal);
     });
   }
   /**
    * Requeues the current inbox for chosen subscriptions that are valid and resting.
-   * @param {string} principal @param {string | null} [id]
+   * @param {string} principal @param {string | null} [id] @param {()=>void} [approve]
    */
-  async retry(principal, id) {
+  async retry(principal, id, approve) {
     return this.exclusive(principal, async () => {
-      const results = /** @type {QueueRow[]} */ (
-        this.db
-          .prepare(
-            'SELECT * FROM mcp_event_subscriptions WHERE principal_id=? AND (? IS NULL OR id=?)',
-          )
-          .all(principal, id || null, id || null)
-      );
-      const stamp = this.clock(),
-        targetSeq = this.pendingWake(principal, 'latest', Number.MAX_SAFE_INTEGER);
-      for (const row of results) {
-        if (this.ended(row, stamp)) continue;
-        this.db
-          .prepare(`UPDATE mcp_event_queue SET target_seq=?,accepted_seq=0,batch_seq=NULL,event_id=NULL,event_body=NULL,
+      tx(this.db, () => {
+        approve?.();
+        const results = /** @type {QueueRow[]} */ (
+          this.db
+            .prepare(
+              'SELECT * FROM mcp_event_subscriptions WHERE principal_id=? AND (? IS NULL OR id=?)',
+            )
+            .all(principal, id || null, id || null)
+        );
+        const stamp = this.clock(),
+          targetSeq = this.pendingWake(principal, 'latest', Number.MAX_SAFE_INTEGER);
+        for (const row of results) {
+          if (this.ended(row, stamp)) continue;
+          this.db
+            .prepare(`UPDATE mcp_event_queue SET target_seq=?,accepted_seq=0,batch_seq=NULL,event_id=NULL,event_body=NULL,
           state=?,attempts=0,next_attempt_at=CASE WHEN ? THEN MAX(?,cooldown_until) ELSE NULL END,
           lease_id=NULL,lease_until=NULL,last_accepted_at=NULL,last_http_status=NULL,updated_at=?
           WHERE subscription_id=? AND state NOT IN (${activeStates.map(() => '?').join(',')}) AND (lease_id IS NULL OR lease_until<=?)`)
-          .run(
-            targetSeq ?? 0,
-            targetSeq !== null ? 'queued' : 'idle',
-            Number(targetSeq !== null),
-            stamp + COALESCE,
-            stamp,
-            row.id,
-            ...activeStates,
-            stamp,
-          );
-      }
+            .run(
+              targetSeq ?? 0,
+              targetSeq !== null ? 'queued' : 'idle',
+              Number(targetSeq !== null),
+              stamp + COALESCE,
+              stamp,
+              row.id,
+              ...activeStates,
+              stamp,
+            );
+        }
+      });
       return this.status(principal);
     });
   }

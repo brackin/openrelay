@@ -6,6 +6,7 @@ export { ignoreInternalWrites, tx } from '../server/sqlite.mjs';
 
 export type Db = DatabaseSync;
 type Param = SQLInputValue;
+type Query = [sql: string, ...params: Param[]];
 export type Row = Record<string, unknown>;
 /** Checks one stored value. */
 type Check<T> = (value: unknown) => value is T;
@@ -82,11 +83,11 @@ function statement(db: Db, sql: string) {
 }
 
 /** The first row, or null when there is none. */
-export function one<T>(db: Db, guard: Guard<T>, sql: string, ...params: Param[]): T | null {
+export function one<T>(db: Db, guard: Guard<T>, ...[sql, ...params]: Query): T | null {
   const row = statement(db, sql).get(...params);
   return row === undefined ? null : decode(guard, row);
 }
-export function many<T>(db: Db, guard: Guard<T>, sql: string, ...params: Param[]): T[] {
+export function many<T>(db: Db, guard: Guard<T>, ...[sql, ...params]: Query): T[] {
   return statement(db, sql)
     .all(...params)
     .map((row) => decode(guard, row));

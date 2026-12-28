@@ -2,6 +2,18 @@
 import { $, returnFocus } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
+/** @typedef {{version:number,instructions:string,voice?:string}} Role */
+
+/** @param {Role} role */
+function validRole(role) {
+  return (
+    Number.isSafeInteger(role.version) &&
+    role.version >= 0 &&
+    typeof role.instructions === 'string' &&
+    (role.voice === undefined || typeof role.voice === 'string')
+  );
+}
+
 // Keep pending requests and unsaved text local to one editor instance.
 export class AgentInstructions {
   /** @param {import('../shared/api-client.js').Api} api */
@@ -38,8 +50,20 @@ export class AgentInstructions {
     this.clear.disabled = disabled || !(this.field.value || this.voice.value);
     this.field.disabled = this.voice.disabled = disabled;
   }
-  /** @param {boolean} write @param {{version:number,instructions:string,voice?:string}} role */
+  /** The server trims both fields and omits an empty voice. @param {Role} role */
+  confirmsDraft(role) {
+    return (
+      role.version === this.version + Number(this.changed()) &&
+      role.instructions === this.field.value.trim() &&
+      (role.voice ?? '') === this.voice.value.trim()
+    );
+  }
+  /** @param {boolean} write @param {Role} role */
   received(write, role) {
+    if (!validRole(role) || (write && !this.confirmsDraft(role)))
+      throw new Error(
+        'Couldn’t confirm the agent instructions. Check the role and voice and try again.',
+      );
     this.version = role.version;
     this.saved = { instructions: role.instructions, voice: role.voice ?? '' };
     this.field.value = this.saved.instructions;

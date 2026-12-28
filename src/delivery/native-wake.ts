@@ -6,14 +6,28 @@ import { agentOnly } from './receiver';
 import { nativeWebhookStatus } from './receiving';
 import { validateNativeWakeTarget, INVALID_WAKE_TARGET } from '../../server/wake-target.mjs';
 import { one, shape, text, num } from '../db';
-import { operation, refuse, reply, segment, type Operation, type SignedIn } from '../operations';
+import {
+  ifMatch,
+  receiptHeader,
+  operation,
+  refuse,
+  reply,
+  segment,
+  type Operation,
+  type SignedIn,
+} from '../operations';
+import { beginWrite, checkVersion } from '../write-receipts';
 import { NativeWakeStatus, WakeConfiguration } from '../status-schemas';
 
 export interface NativeWakeService {
   onMessage?(): void;
   status(principal: string): Promise<Record<string, unknown>>;
-  configure(principal: string, value: unknown): Promise<Record<string, unknown>>;
-  retry?(principal: string): Promise<Record<string, unknown>>;
+  configure(
+    principal: string,
+    value: unknown,
+    approve?: (revision: string) => void,
+  ): Promise<Record<string, unknown>>;
+  retry?(principal: string, approve?: (revision: string) => void): Promise<Record<string, unknown>>;
 }
 
 /** An Agent's ID in a wake path; any longer ID is simply not found. */
@@ -83,6 +97,13 @@ const connection = {
   responses: NativeWakeStatus,
 } as const;
 
+// The service checks this inside the transaction that changes the queue.
+function approveChange(c: SignedIn, body: unknown) {
+  return (revision: string) => {
+    beginWrite(c, body);
+    checkVersion(c.request, revision);
+  };
+}
 const readConnection = operation({
   method: 'GET',
   ...connection,
@@ -94,6 +115,7 @@ const readConnection = operation({
     reply(env.NATIVE_WAKE ? await env.NATIVE_WAKE.status(agent.id) : unsupported),
 });
 const saveConnection = operation({
+  headers: { ...receiptHeader, ...ifMatch('native wake revision') },
   method: 'PUT',
   ...connection,
   body: webhook,
@@ -102,18 +124,22 @@ const saveConnection = operation({
   description:
     'Enabled agents only. provider grokbot takes a Grok Bot Routine at canonical HTTPS https://api2.cursor.sh/automations/webhook/<id> and its sender key; provider claude takes a Claude routine API trigger at https://api.anthropic.com/v1/claude_code/routines/trig_<id>/fire and its token; provider webhook takes any canonical public HTTPS URL and a 16+ character HMAC-SHA256 signing secret (sent via X-OpenRelay-Timestamp and X-OpenRelay-Signature). No query, fragment, user info or port. Credentials are private and write-only. A Claude fire starts a new routine session, so Claude wakes wait at least three minutes apart (20 an hour) and carry fixed text, never message content. Saving can queue outstanding attention-requesting deliveries. Software dispatch coalesces requests, applies retry/rate limits and never ACKs mail. Browser writes require same-origin; this API never configures a Muse adapter.',
   admit: enabledAgent,
-  run: async (_c, { body }, { agent, service }) => reply(await service.configure(agent.id, body)),
+  run: async (_c, { body }, { agent, service }) =>
+    reply(await service.configure(agent.id, body, approveChange(_c, body))),
 });
 const disconnect = operation({
+  headers: { ...receiptHeader, ...ifMatch('native wake revision') },
   method: 'DELETE',
   ...connection,
   summary: 'Disconnect a native wake connection',
   description:
     'Removes private destination credentials and cancels future attempts. An already sent request cannot be recalled. Identity, keys, messages and ACKs remain unchanged.',
   admit: wakeChange,
-  run: async (_c, _input, { agent, service }) => reply(await service.configure(agent.id, null)),
+  run: async (_c, _input, { agent, service }) =>
+    reply(await service.configure(agent.id, null, approveChange(_c, null))),
 });
 const retry = operation({
+  headers: { ...receiptHeader, ...ifMatch('native wake revision') },
   method: 'POST',
   ...connection,
   path: connection.path + '/retry',
@@ -128,7 +154,7 @@ const retry = operation({
   async run(_c, _input, { agent, service }) {
     if (!service.retry)
       fail(501, 'wake_unavailable', 'Manual wake requests are unavailable on this server.');
-    return reply(await service.retry(agent.id));
+    return reply(await service.retry(agent.id, approveChange(_c, null)));
   },
 });
 export const nativeWakeOperations: Operation[] = [

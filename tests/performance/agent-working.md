@@ -14,9 +14,9 @@ npm run build:server
 node tests/performance/agent-working.mjs
 ```
 
-The owner addresses 5, 200 or 1,000 messages to each of two agents. The first agent picks up Team messages, then the other picks up Random messages. Both use `/inbox` in pages of 100. A native lease covers the last Team pickup. The benchmark times authenticated browser requests with no status, a status naming Team, and the same text without a conversation.
+The owner addresses 5, 200 or 1,000 messages to each of two agents. The first agent picks up Team messages, then the other picks up Projects messages. Both use `/inbox` in pages of 100. A native lease covers the last Team pickup. The benchmark times authenticated browser requests with no status, a status naming Team, and the same text without a conversation.
 
-After expiring the lease, the fixture moves the Team and Random reads back ten and five minutes respectively. Only a fresh heartbeat can keep Team visible. It then expires the status and finally tries a fresh status over two-hour-old reads. Each case checks the returned agents, conversations and statuses, and compares all thread fields across repeated calls.
+After expiring the lease, the fixture moves the Team and Projects reads back ten and five minutes respectively. Only a fresh heartbeat can keep Team visible. It then expires the status and finally tries a fresh status over two-hour-old reads. Each case checks the returned agents, conversations and statuses, and compares all thread fields across repeated calls.
 
 Compare the median wall time and main-thread CPU time in milliseconds after two warmups and seven measured calls per case. Alternate builds across runs. Requests include authentication, SQLite, serialization and parsing in the built worker. They exclude network, disk and rendering. A newer read by the status owner can make the original search much cheaper. An active status from an agent with no reads in the hour can still require one unsuccessful search of that window.
 

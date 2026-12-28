@@ -24,6 +24,17 @@ test('browser API reads use same-origin cookies, reject redirects and bypass cac
   assert.ok(options.signal instanceof AbortSignal);
 });
 
+test('the account from a private link can guard the first read without overriding a signed-in identity', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const options = { expectedPrincipal: 'hum_link' };
+  await createApiClient()('/me', options);
+  await createApiClient({ principal: () => 'hum_current' })('/me', options);
+  assert.deepEqual(
+    fetch.mock.calls.map((call) => call.arguments[1].headers['X-OpenRelay-Expected-Principal']),
+    ['hum_link', 'hum_current'],
+  );
+});
+
 test('browser API serializes JSON values and retains the caller’s retry key without automatic retries', async (t) => {
   let fail = true;
   const fetch = t.mock.method(globalThis, 'fetch', async () => {
@@ -48,7 +59,11 @@ test('browser API serializes JSON values and retains the caller’s retry key wi
   for (const data of [null, false, 0, '']) {
     await api('/fixture', { method: 'PUT', data });
     const options = fetch.mock.calls.at(-1).arguments[1];
-    assert.deepEqual(options.headers, { 'Content-Type': 'application/json' });
+    assert.match(options.headers['Idempotency-Key'], /^[0-9a-f-]{36}$/);
+    assert.deepEqual(options.headers, {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': options.headers['Idempotency-Key'],
+    });
     assert.equal(options.body, JSON.stringify(data));
   }
 });
@@ -126,4 +141,52 @@ test('network and timeout failures retain each page’s wording and do not retry
   assert.equal(fetch.mock.callCount(), 3);
   for (const call of fetch.mock.calls)
     assert.equal(call.arguments[1].signal.reason.name, 'TimeoutError');
+});
+
+test('browser sends and seen updates carry the active page identity', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  let id = 'human_a';
+  const api = createApiClient({ principal: () => id });
+  await api('/messages', {
+    method: 'POST',
+    data: { thread_id: 'thr_team', type: 'text', content: 'hello' },
+  });
+  id = 'human_b';
+  await api('/browser/read', { method: 'POST', data: { message_ids: ['msg_1'] } });
+  assert.deepEqual(
+    fetch.mock.calls.map((call) => call.arguments[1].headers['X-OpenRelay-Expected-Principal']),
+    ['human_a', 'human_b'],
+  );
+});
+
+test('browser writes keep the supplied retry key and include a zero revision', async (t) => {
+  const calls = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const api = createApiClient({ principal: () => 'human_a' });
+  const request = { method: 'POST', data: { idempotency_key: 'from-body' }, expected: 0 };
+  await api('/fixture', request);
+  await api('/fixture', { ...request, key: 'explicit' });
+  const headers = calls.mock.calls.map((call) => call.arguments[1].headers);
+  assert.deepEqual(
+    headers.map((h) => h['Idempotency-Key']),
+    ['from-body', 'explicit'],
+  );
+  for (const header of headers) {
+    assert.equal(header['If-Match'], '0');
+    assert.equal(header['X-OpenRelay-Expected-Principal'], 'human_a');
+  }
+});
+
+test('non-object JSON cannot confirm a write or run a success callback', async (t) => {
+  let response;
+  t.mock.method(globalThis, 'fetch', async () => response);
+  const api = createApiClient(settingsOptions);
+  for (const status of [200, 201, 401, 503]) {
+    for (const value of [null, [], false, 'ok', 0]) {
+      response = Response.json(value, { status });
+      await assert.rejects(
+        api('/messages', { method: 'POST', onResponse: () => assert.fail('Unexpected success') }),
+        { message: settingsOptions.responseError },
+      );
+    }
+  }
 });

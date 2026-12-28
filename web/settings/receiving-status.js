@@ -19,15 +19,17 @@ export async function readReceiving() {
     expected_principal_id: state.me.id,
     known_items: version ?? 'full',
   });
-  const { items, observed_at, items_version, unchanged } = await api('/agents/receiving?' + query);
+  const { items, observed_at, items_version, unchanged, full_channels } = await api(
+    '/agents/receiving?' + query,
+  );
   const observedAt = Date.parse(observed_at);
   if (Array.isArray(items)) {
     if (typeof items_version === 'string') receivingVersions.set(items, items_version);
-    return { items, observedAt };
+    return { items, observedAt, full_channels };
   }
   if (previous !== state.agents) return null;
   if (version && unchanged === true && version === items_version && Number.isFinite(observedAt))
-    return { items: previous, observedAt };
+    return { items: previous, observedAt, full_channels };
   throw new Error('The agent list is unavailable.');
 }
 
@@ -99,8 +101,8 @@ export class ReceivingPage {
 
   /**
    * The owner's connection diagnostics: a filtered table of agents, a detail pane and each agent's mailbox.
-   * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: Agent) => HTMLElement,
-   *   openConversation: (message: Agent['oldest_pending']) => Promise<void>, openWake: (agent: Agent) => void }} options
+   * @param {{ api: import('../shared/api-client.js').Api, avatar: (person: Pick<Agent,'id'|'name'|'avatar'>) => HTMLElement,
+   *   openConversation: (message: {id:string,thread_id:string,topic_root_id?:string|null}) => Promise<void>, openWake: (agent: Agent) => void }} options
    */
   constructor(options) {
     this.options = options;
@@ -129,15 +131,17 @@ export class ReceivingPage {
     this.stop();
     this.render();
   }
+  /** @param {boolean} shown */
   showList(shown) {
     $('.receiving-header').hidden = this.layout.hidden = !shown;
   }
+  /** @param {string|null} id */
   focusRow(id) {
-    if (id)
-      [...this.tbody.querySelectorAll('button')]
-        .find((node) => node.dataset.receivingAgent === id)
-        ?.focus();
+    if (!id) return;
+    const row = $(`button[data-receiving-agent="${CSS.escape(id)}"]`, this.tbody);
+    (row ?? $('.receiving-filters [aria-pressed="true"]')).focus();
   }
+  /** @param {Agent} p */
   openMailbox(p) {
     this.selected = p.id;
     this.showList(false);
@@ -149,15 +153,18 @@ export class ReceivingPage {
     if (value) node.title = new Date(value).toLocaleString();
     return node;
   }
+  /** @param {string|null} id */
   choose(id) {
     this.selected = id;
     this.render();
+    // The detail can open above the row. Move focus only on selection, never on a refresh.
+    if (id) $('button[data-receiving-action="close"]', this.detail).focus();
   }
   /** @param {Agent} p */
   pendingCell(p) {
     // On a narrow screen the row has no column headings.
     const cell = tree(
-      el('td', '', undefined, { 'data-label': 'Pending: ' }),
+      el('td', { 'data-label': 'Pending: ' }),
       el('span', p.active && p.pending_count ? 'receiving-pending' : '', String(p.pending_count)),
     );
     if (p.oldest_pending)
@@ -166,15 +173,23 @@ export class ReceivingPage {
   }
   /** @param {Agent} p */
   agentRow(p) {
-    const name = button('', 'receiving-agent', () => this.choose(p.id), {
-      'data-receiving-agent': p.id,
-      'aria-expanded': String(this.selected === p.id),
-    });
+    const name = button(
+      '',
+      {
+        class: 'receiving-agent',
+        'data-receiving-agent': p.id,
+        'aria-expanded': String(this.selected === p.id),
+      },
+      () => this.choose(p.id),
+    );
     const mailboxButton = button(
       'View mailbox',
-      'secondary receiving-mailbox-button',
+      {
+        class: 'secondary receiving-mailbox-button',
+        'data-mailbox-agent': p.id,
+        'aria-label': `View mailbox for ${p.name}`,
+      },
       () => this.openMailbox(p),
-      { 'data-mailbox-agent': p.id, 'aria-label': `View mailbox for ${p.name}` },
     );
     return tree(
       el(
@@ -219,8 +234,8 @@ export class ReceivingPage {
     empty.textContent = !state.observedAt
       ? 'Loading receiving status…'
       : current.length
-        ? 'No Agents match this filter.'
-        : 'No Agents connected yet. Connect an Agent in Settings.';
+        ? 'No agents match this filter.'
+        : 'No agents connected yet. Connect an agent in Settings.';
   }
   /** @param {Agent} p */
   backlog(p) {
@@ -258,12 +273,11 @@ export class ReceivingPage {
     $('[data-last-check]', detail).replaceChildren(this.stamp(p.last_checked_at));
     $('[data-last-ack]', detail).replaceChildren(this.stamp(p.last_ack_at));
     const open = $('button[data-receiving-action="open"]', detail);
-    open.hidden = !p.oldest_pending;
-    open.onclick = p.oldest_pending
+    const pending = p.oldest_pending;
+    open.hidden = !pending;
+    open.onclick = pending
       ? () =>
-          void options
-            .openConversation(p.oldest_pending)
-            .catch((error) => say(this.error, error.message))
+          void options.openConversation(pending).catch((error) => say(this.error, error.message))
       : null;
     $('button[data-receiving-action="mailbox"]', detail).onclick = () => this.openMailbox(p);
     const setup = $('button[data-receiving-action="setup"]', detail);

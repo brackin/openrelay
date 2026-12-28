@@ -2,8 +2,9 @@
 import * as z from 'zod/v4';
 import type { Principal } from '../types';
 import { body, fail, secret, validKey } from '../security';
-import { num, one, run, shape, text as column } from '../db';
+import { exists, num, one, run, shape, text as column } from '../db';
 import {
+  receiverWrite,
   identifier,
   issue,
   operation,
@@ -43,26 +44,38 @@ const acquireLease = operation({
     z.object({ acquired: z.literal(false) }),
   ]),
   admit: agentOnly,
-  run({ env, p }, { body }) {
-    const now = Date.now();
-    const row = one(
-      env.DB,
-      shape({ fence: column, expires_at: num }),
-      `INSERT INTO receiver_leases(principal_id,holder,fence,expires_at) VALUES (?,?,?,?)
+  run(c, { body }) {
+    const { env, p } = c;
+    return receiverWrite(c, () => {
+      if (
+        exists(
+          env.DB,
+          'SELECT 1 FROM retired_receivers WHERE principal_id=? AND holder=?',
+          p.id,
+          body.holder,
+        )
+      )
+        return reply({ acquired: false as const });
+      const now = Date.now();
+      const row = one(
+        env.DB,
+        shape({ fence: column, expires_at: num }),
+        `INSERT INTO receiver_leases(principal_id,holder,fence,expires_at) VALUES (?,?,?,?)
       ON CONFLICT(principal_id) DO UPDATE SET holder=excluded.holder,
       fence=CASE WHEN receiver_leases.holder=excluded.holder AND receiver_leases.expires_at>? THEN receiver_leases.fence ELSE excluded.fence END,
       working_message_id=CASE WHEN receiver_leases.expires_at>? THEN ? END,
       expires_at=excluded.expires_at WHERE receiver_leases.expires_at<=? OR receiver_leases.holder=excluded.holder RETURNING fence,expires_at`,
-      p.id,
-      body.holder,
-      secret('rcv'),
-      now + 90000,
-      now,
-      now,
-      body.working_message_id ?? null,
-      now,
-    );
-    return reply(row ? { acquired: true as const, ...row } : { acquired: false as const });
+        p.id,
+        body.holder,
+        secret('rcv'),
+        now + 90000,
+        now,
+        now,
+        body.working_message_id ?? null,
+        now,
+      );
+      return reply(row ? { acquired: true as const, ...row } : { acquired: false as const });
+    });
   },
 });
 const releaseLease = operation({

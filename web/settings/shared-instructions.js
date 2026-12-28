@@ -10,8 +10,10 @@ const MAX_BYTES = 12000;
  */
 
 const draftKey = () => 'openrelay-skill-draft:' + state.me?.id;
+/** @param {string} text */
 const showResult = (text) => say($('#save-result'), text);
 
+/** @param {string} text @param {boolean} changed */
 function draftProblem(text, changed) {
   if (new TextEncoder().encode(text).length > MAX_BYTES)
     return 'These instructions are too long. Shorten them before saving.';
@@ -19,9 +21,28 @@ function draftProblem(text, changed) {
   return '';
 }
 
+/** @param {Skill} skill */
 function validateSkill(skill) {
-  if (!Number.isSafeInteger(skill.version) || typeof skill.instructions !== 'string')
+  if (
+    !Number.isSafeInteger(skill.version) ||
+    skill.version < 1 ||
+    typeof skill.instructions !== 'string' ||
+    !skill.instructions.trim()
+  )
     throw new Error('The shared instructions are unavailable. Please try again.');
+}
+
+/** Published text is trimmed. An unchanged save returns the original revision.
+ * @param {Skill & {created:boolean}} result @param {Skill} original @param {string} draft */
+function confirmPublication(result, original, draft) {
+  validateSkill(result);
+  const changed = draft.trim() !== original.instructions.trim();
+  if (
+    result.created !== changed ||
+    result.version !== original.version + Number(changed) ||
+    result.instructions.trim() !== draft.trim()
+  )
+    throw new Error('Couldn’t confirm the shared instructions. Your draft is unchanged.');
 }
 
 export class SharedInstructions {
@@ -59,11 +80,6 @@ export class SharedInstructions {
     $('#save-skill').addEventListener('click', () => void this.save());
   }
 
-  start() {
-    $('#editor-help').textContent = isOwner()
-      ? 'Edit here, then save a new version for your agents.'
-      : 'Only the owner can update these instructions.';
-  }
   reset() {
     this.saveDraft();
     this.current = this.original = null;
@@ -135,6 +151,7 @@ export class SharedInstructions {
     $('#skill-editing').hidden = !editing;
     $('#skill-preview').hidden = editing;
     $('#edit-skill').hidden = !owner || editing;
+    $('#skill-readonly').hidden = owner;
   }
   /** @param {Skill} skill */
   display(skill, replace = false) {
@@ -150,6 +167,8 @@ export class SharedInstructions {
     if (!this.original || replace) {
       this.original = skill;
       this.editor.value = skill.instructions;
+      this.editor.setSelectionRange(0, 0);
+      this.editor.scrollTop = 0;
       if (replace) this.saveDraft();
       else this.restoreDraft();
     }
@@ -162,6 +181,7 @@ export class SharedInstructions {
     if (known && (await api('/coordination/version')).version === known.version) return known;
     return api('/coordination');
   }
+  /** @param {string} question @param {boolean} editing */
   reload(question, editing) {
     if (state.mutationBusy || !this.current || (this.dirty && !confirm(question))) return;
     this.editing = editing;
@@ -196,12 +216,15 @@ export class SharedInstructions {
     setBusy(true);
     setError();
     showResult('');
+    const original = this.original,
+      instructions = this.editor.value;
     try {
       const result = await api('/coordination', {
         method: 'PUT',
-        data: { instructions: this.editor.value, expected_version: this.original.version },
+        data: { instructions, expected_version: original.version },
       });
       if (!current()) return;
+      confirmPublication(result, original, instructions);
       this.editing = false;
       this.display(result, true);
       showResult(

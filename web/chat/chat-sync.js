@@ -4,15 +4,13 @@
 // (metadata, reply counts, receipts, reactions, unread, Inbox, tasks, task cards and who is
 // working) refresh on their own path so a slow one never holds up the next message. Each step
 // is fenced by the identity it started with; see docs/architecture.md, Chat sync.
+/** @import { Person, Thread } from '../types.js' */
 /** @import { Changes, Chat, ChatState } from './chat-state.js' */
-import { $ } from '../shared/dom.js';
-import { METADATA_BATCH_SIZE } from '../messages/message-metadata.js';
-import { setArrivalPill } from './chat-feedback.js';
 import {
   CHANGE_INTERVAL,
   LIVE_RECONCILE_INTERVAL,
   METADATA_INTERVAL,
-  PANES,
+  TEAM_THREAD_ID,
   emptyFeed,
   customChannel,
   paused,
@@ -22,7 +20,6 @@ import {
 import { absorbPeople, absorbThread, threadMetadataPath } from './chat-people.js';
 import { refreshActivity, refreshPresence } from './chat-presence.js';
 import { clearError, showLoadFailure } from './chat-dom.js';
-import { farFromEnd, nearBottom, rememberChannel, scrollToEnd } from './chat-scroll.js';
 import { loadThreadPage, refreshThreadList, renderSidebar } from './chat-sidebar.js';
 import { loadBranch, loadFeed, refreshRootStatus } from './chat-history.js';
 import {
@@ -53,19 +50,21 @@ export function scheduleLive(chat, delay) {
   if (!state.me || paused()) return;
   state.liveTimer = setTimeout(() => void refresh(chat), delay);
 }
-// Keeps the shared channels, their errors and the roster; with no conversation chosen yet, the
-// chat opens Team.
-/** @param {ChatState} state @param {{ discovery: any, people: any }} directory */
+// Load Team with the roster. A capacity error leaves other conversations usable.
+/**
+ * @param {ChatState} state
+ * @param {{ discovery: {items:Thread[], errors?:{thread_id:string, message:string}[]}, people: {items: Person[]} }} directory
+ */
 function absorbDirectory(state, { discovery, people }) {
-  const channels = discovery.items;
-  state.channelErrors = new Map((discovery.errors || []).map((error) => [error.thread_id, error]));
-  state.channels = new Map(channels.map((thread) => [thread.id, thread]));
+  state.teamError =
+    discovery.errors?.find((error) => error.thread_id === TEAM_THREAD_ID)?.message ?? '';
   absorbPeople(state, people.items);
-  for (const thread of channels) absorbThread(state, thread);
+  for (const thread of discovery.items) absorbThread(state, thread);
   if (!state.selected) {
-    state.selected = 'thr_team';
+    state.selected = TEAM_THREAD_ID;
     state.feed = emptyFeed(state.selected);
   }
+  return discovery.items.some((thread) => thread.id === state.selected);
 }
 // An authorized first DM page also supplies its full membership.
 /** @param {ChatState} state @param {string} id @param {boolean} listed */
@@ -93,11 +92,11 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
     includeThreads ? loadThreadPage(chat, 0) : true,
   ]);
   if (stale()) return false;
-  absorbDirectory(state, { discovery, people });
+  const listedTeam = absorbDirectory(state, { discovery, people });
   reconcileChannels(chat, discovery.custom);
   const selected = /** @type {string} Chosen above. */ (state.selected);
   const includesMembership = openingDirect(state, selected, includeThreads && Boolean(listed));
-  if (!state.channels.has(selected) && !includesMembership) {
+  if (!listedTeam && !includesMembership) {
     const current = await api(threadMetadataPath(selected)).catch((error) => {
       if (error.status === 404 && !stale()) forgetConversation(chat, selected);
       throw error;
@@ -107,6 +106,7 @@ async function refreshMetadata(chat, { includeThreads = true } = {}) {
   }
   state.metadataAt = Date.now();
   chat.tasks.refreshPeople();
+  chat.inbox.refreshPeople();
   renderCurrentChannel(chat);
   renderSidebar(chat);
   refreshActivity(state, { force: true });
@@ -140,12 +140,23 @@ function detailChanges(state, { snapshot, force, metadataFresh }) {
   const content = changed('messages', 'memberships'),
     taskChanges = changed('tasks', 'memberships');
   // Anything shown may have changed: new content, new metadata or a scrolled transcript.
-  const reconcile = metadata || state.rootStatusDirty;
+  const reconcile = metadata || state.visibleDirty;
   const shown = content || reconcile;
-  const reads = shown || (changed('browser_reads') && hasExternalBrowserRead(state, snapshot));
   const reuse = content && !force && !metadataFresh && !reconcile;
+  state.visibleDirty = false;
+  const { reads, counts } = readChanges(state, snapshot, { shown, changed });
+  return { changed, metadata, content, taskChanges, shown, reads, counts, reuse };
+}
+
+// Opening a thread refreshes both panes together. Its new read mark only needs
+// a reply count update, not another batch of reactions and agent receipts.
+/** @param {ChatState} state @param {Changes} snapshot
+ * @param {{shown:boolean,changed:ReturnType<typeof changesSince>}} visible */
+function readChanges(state, snapshot, { shown, changed }) {
+  const reads = shown || (changed('browser_reads') && hasExternalBrowserRead(state, snapshot));
+  const counts = reads || state.rootStatusDirty || changed('closed_topics');
   state.rootStatusDirty = false;
-  return { changed, metadata, content, taskChanges, shown, reads, reuse };
+  return { reads, counts };
 }
 
 // Ignore the SSE echo of this tab's own POST /browser/read; another tab's mark has a higher cursor.
@@ -158,13 +169,13 @@ function hasExternalBrowserRead(state, snapshot) {
 /** @param {Chat} chat @param {NonNullable<ChatState['detailsPending']>} request */
 function startDetails(chat, request) {
   const { state, receipts, reactions, unread, tasks, taskCards } = chat;
-  const { changed, metadata, content, taskChanges, shown, reads, reuse } = detailChanges(
+  const { changed, metadata, content, taskChanges, shown, reads, counts, reuse } = detailChanges(
     state,
     request,
   );
   const jobs = /** @satisfies {[unknown, () => unknown][]} */ ([
     [metadata, () => refreshMetadata(chat, { includeThreads: false })],
-    [reads || changed('closed_topics'), () => refreshRootStatus(chat)],
+    [counts, () => refreshRootStatus(chat)],
     [
       shown || changed('reads') || receipts.needsRefresh(),
       () =>
@@ -214,7 +225,7 @@ async function updateDetails(chat, pending) {
     if (epoch === state.epoch) chat.actions.handleError(error);
   }
   if (epoch !== state.epoch) return;
-  state.rootStatusDirty = true;
+  state.visibleDirty = true;
   if (!state.syncing) scheduleLive(chat, CHANGE_INTERVAL);
 }
 
@@ -409,107 +420,5 @@ export async function refresh(chat, force = false, opening) {
       state.syncing = false;
       scheduleLive(chat, nextSyncDelay(chat, success));
     }
-  }
-}
-// The two panes share a single scheduled sync, even when both come back at once.
-/** @param {Chat} chat */
-function refreshShown(chat, programmaticScroll = false) {
-  const { state } = chat;
-  state.rootStatusDirty = true;
-  if (programmaticScroll) chat.reactions.refreshAfterScroll();
-  else if (state.syncing) state.changeQueued = true;
-  else scheduleLive(chat, 120);
-}
-/** @param {Chat} chat @param {typeof PANES[keyof typeof PANES]} pane @param {HTMLElement} scroll */
-function observePaneSize(chat, pane, scroll) {
-  const { state } = chat;
-  // A transcript at its end stays there when it changes size, as when its composer grows.
-  let atEnd = true,
-    observedWidth = scroll.clientWidth,
-    observedHeight = scroll.clientHeight;
-  /** @type {(() => boolean) | null} */
-  let missedDetails = null;
-  new ResizeObserver(() => {
-    // The drawer or a narrow thread can hide every row from a metadata batch. Only
-    // catch up when the same pane returns. Changing conversations renders its own rows.
-    observedWidth = scroll.clientWidth;
-    observedHeight = scroll.clientHeight;
-    if (!observedHeight) {
-      const current = stillOpen(state, { thread: true }),
-        previous = state.detailsChanges;
-      missedDetails = () =>
-        current() && (!previous || previous !== state.detailsChanges || !!state.detailsRunning);
-      return;
-    }
-    if (atEnd) scroll.scrollTop = scroll.scrollHeight;
-    if (missedDetails?.() && pane.view(state)?.loaded) refreshShown(chat);
-    missedDetails = null;
-  }).observe(scroll);
-  return () => {
-    // WebKit can clamp scrollTop and dispatch scroll before ResizeObserver runs.
-    // Keep the reader's previous intent until the new pane has actually been laid out.
-    if (
-      scroll.clientHeight !== observedHeight ||
-      scroll.clientWidth !== observedWidth ||
-      !observedHeight
-    )
-      return false;
-    atEnd = scroll.scrollHeight - scroll.scrollTop - observedHeight <= 2;
-    return true;
-  };
-}
-
-// Scrolling a transcript to its end clears its new-arrivals count and hides the jump control,
-// which shows again a screen or more above the end. Only history beyond the bounded metadata
-// page can reveal a row that missed the last update.
-const READER_SCROLL_MS = 1500;
-/** @param {Chat} chat */
-export function wireTranscriptScrolling(chat) {
-  const { state } = chat;
-  for (const [prefix, pane] of Object.entries(PANES)) {
-    const scroll = $(pane.scroll),
-      jump = $(pane.jump);
-    const clearArrivals = () => {
-      const view = pane.view(state);
-      if (view) view.newCount = 0;
-      setArrivalPill(jump, 0);
-    };
-    // The jump control glides to the end, at once under reduced motion. If a message lands while
-    // it glides, it finishes at the new end.
-    jump.addEventListener('click', () => {
-      const smooth = !chat.motion.reduced;
-      scrollToEnd(scroll, smooth);
-      clearArrivals();
-      if (smooth)
-        scroll.addEventListener(
-          'scrollend',
-          () => {
-            if (!nearBottom(scroll)) scrollToEnd(scroll, false);
-          },
-          { once: true },
-        );
-    });
-    let readerAt = -Infinity;
-    const reader = () => {
-      readerAt = performance.now();
-    };
-    for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown'])
-      scroll.addEventListener(type, reader, { passive: true });
-    jump.addEventListener('click', reader);
-    const recordPosition = observePaneSize(chat, pane, scroll);
-    scroll.addEventListener(
-      'scroll',
-      () => {
-        if (!recordPosition()) return;
-        if (nearBottom(scroll)) clearArrivals();
-        else setArrivalPill(jump, pane.view(state)?.newCount || 0, { away: farFromEnd(scroll) });
-        if (prefix === 'main') rememberChannel(state);
-        // Both panes share one batch. Include the root in case it is outside the loaded feed.
-        const rows = state.feed.items.size + (state.branch ? state.branch.items.size + 1 : 0);
-        if (rows > METADATA_BATCH_SIZE)
-          refreshShown(chat, performance.now() - readerAt > READER_SCROLL_MS);
-      },
-      { passive: true },
-    );
   }
 }

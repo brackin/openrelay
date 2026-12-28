@@ -45,11 +45,12 @@ body:has(#workspace:not([hidden])) > #main {
   --thread-width: clamp(408px, 27.5vw, 440px);
   --workspace-heading-height: 48px;
   --pane-gutter: 20px;
-  --pane-heading-y: 6px;
+  --pane-heading-y: 5px;
   /* A channel message's floating action bar: its top and right edge from the message's entry. */
   --bar-top: calc(-1 * var(--space-3-5));
   --bar-right: var(--space-3);
-  --send-size: 30px;
+  --send-size: 32px;
+  --message-gap: var(--space-3);
   position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
@@ -95,9 +96,8 @@ body:has(#workspace:not([hidden])) > #main {
   flex-shrink: 0;
 }
 .sidebar-top {
-  gap: var(--space-2);
   min-height: var(--workspace-heading-height);
-  padding: 0 calc(var(--rail-inset) + var(--space-2));
+  padding-inline-start: var(--space-4);
 }
 .sidebar-navigation {
   flex-shrink: 0;
@@ -117,7 +117,7 @@ body:has(#workspace:not([hidden])) > #main {
   min-height: var(--rail-row);
   padding: 0 var(--space-2);
   border-radius: var(--radius-md);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 .workspace-link,
 .team-link,
@@ -127,10 +127,8 @@ body:has(#workspace:not([hidden])) > #main {
   border: 0;
   background: transparent;
   color: var(--ink-soft);
-  font-weight: 400;
   text-align: left;
 }
-.workspace-link > svg,
 .sidebar-account > #logout > svg,
 .reply-icon,
 .jump-arrow,
@@ -140,14 +138,19 @@ body:has(#workspace:not([hidden])) > #main {
   stroke-width: 1.8;
 }
 .workspace-link > svg {
-  flex-shrink: 0;
+  flex: 0 0 var(--rail-icon);
+  height: var(--rail-icon);
+  stroke-width: 1.65;
 }
 .workspace-link:hover,
 .team-link:hover,
 .thread-item:hover {
   background: var(--rail-hover);
 }
-:is(.team-link, .thread-item):is(.selected, :has(> .conversation-unread)) strong {
+:is(.team-link, .thread-item).selected strong {
+  font-weight: inherit;
+}
+:is(.team-link, .thread-item):has(> .conversation-unread) strong {
   color: var(--ink-strong);
   font-weight: 600;
 }
@@ -184,16 +187,13 @@ body:has(#workspace:not([hidden])) > #main {
   font-weight: 400;
 }
 .channel-symbol {
-  flex-shrink: 0;
-  width: 16px;
+  flex: 0 0 var(--rail-icon);
   color: var(--muted);
-  font-weight: 400;
+  font-size: var(--text-base);
   text-align: center;
 }
-.workspace-link.selected > svg,
 .team-link.selected .channel-symbol {
-  color: var(--accent);
-  font-weight: 600;
+  color: inherit;
 }
 .channel-status {
   flex-shrink: 0;
@@ -212,7 +212,7 @@ body:has(#workspace:not([hidden])) > #main {
 .sidebar-section-title h2 {
   margin: 0;
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: var(--leading-tight);
 }
@@ -246,7 +246,7 @@ body:has(#workspace:not([hidden])) > #main {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: var(--leading-tight);
   cursor: pointer;
@@ -277,7 +277,6 @@ body:has(#workspace:not([hidden])) > #main {
   scrollbar-width: thin;
 }
 .thread-item {
-  gap: var(--space-1-5);
   margin: 0 0 var(--space-0-5);
 }
 .thread-copy,
@@ -289,6 +288,7 @@ body:has(#workspace:not([hidden])) > #main {
   min-width: 0;
 }
 .thread-copy strong,
+.sidebar-footer strong,
 .conversation-title-line h1,
 .conversation-summary,
 #custom-channels strong,
@@ -301,6 +301,18 @@ body:has(#workspace:not([hidden])) > #main {
   display: block;
   font-weight: 400;
 }
+/* Keyboard users need the same full names as the hover titles. */
+@media (width >= 840px) {
+  .thread-item:focus-visible,
+  #custom-channels .team-link:focus-visible {
+    scroll-margin-block: var(--space-1-5);
+  }
+  .thread-item:focus-visible .thread-copy strong,
+  #custom-channels .team-link:focus-visible strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 /* Keep previews, member names and loading status available to assistive technology. */
 .thread-copy > :is(.thread-preview, .thread-activity),
 #thread-members,
@@ -309,7 +321,6 @@ body:has(#workspace:not([hidden])) > #main {
 .reply-count:not(.has-replies) .reply-count-label,
 .message-day-divider + .new-messages-divider,
 #topic-messages > .new-messages-divider:first-child,
-.topic-back span:last-child,
 .send-button .send-label {
   position: absolute;
   width: 1px;
@@ -340,10 +351,9 @@ body:has(#workspace:not([hidden])) > #main {
   font-size: var(--text-2xs);
 }
 .avatar.small {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-avatar-sm);
 }
 .person-avatar {
   position: relative;
@@ -358,8 +368,8 @@ body:has(#workspace:not([hidden])) > #main {
 }
 .thread-item > .person-avatar,
 .thread-item > .avatar {
-  width: 20px;
-  height: 20px;
+  width: var(--rail-icon);
+  height: var(--rail-icon);
 }
 .thread-item .avatar {
   border-radius: var(--radius-avatar-sm);
@@ -376,7 +386,7 @@ body:has(#workspace:not([hidden])) > #main {
   background: var(--presence-idle);
 }
 .thread-item.selected .presence-dot {
-  border-color: var(--accent-soft);
+  border-color: var(--selected);
 }
 /* An agent at work is active, whatever its last lookup said. */
 .presence-dot.is-active,
@@ -390,8 +400,8 @@ body:has(#workspace:not([hidden])) > #main {
 .conversation-avatar-stack {
   position: relative;
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: var(--rail-icon);
+  height: var(--rail-icon);
 }
 /* Two agents: two small tiles on a diagonal, one initial each, the second ringed in the sidebar's
    colour where they meet. */
@@ -419,12 +429,13 @@ body:has(#workspace:not([hidden])) > #main {
   box-shadow: 0 0 0 1.5px var(--rail-hover);
 }
 .thread-item.selected .conversation-avatar-stack .person-avatar + .person-avatar .avatar {
-  box-shadow: 0 0 0 1.5px var(--accent-soft);
+  box-shadow: 0 0 0 1.5px var(--selected);
 }
 .list-empty {
-  padding: 3px var(--space-2-5);
+  margin: 0;
+  padding: var(--space-1-5) var(--space-2);
   color: var(--muted);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
 }
 .sidebar-footer {
@@ -439,10 +450,10 @@ body:has(#workspace:not([hidden])) > #main {
   padding-bottom: var(--space-2);
 }
 .workspace-links a {
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   flex: 1;
   min-width: 0;
-  color: var(--ink-secondary);
+  color: var(--ink-soft);
 }
 .workspace-links a:hover {
   background: var(--rail-hover);
@@ -456,21 +467,20 @@ body:has(#workspace:not([hidden])) > #main {
   stroke-width: 1.8;
 }
 .workspace-links svg {
-  flex-shrink: 0;
+  flex: 0 0 var(--rail-icon);
+  height: 18px;
 }
 .sidebar-account {
   display: flex;
   align-items: center;
-  gap: var(--space-2-5);
+  gap: var(--space-1-5);
   min-height: 38px;
-  padding: var(--space-2-5) var(--space-2) 0;
+  padding: var(--space-2-5) 0 0 var(--space-2);
   border-top: 1px solid var(--line);
 }
 .sidebar-footer strong {
   display: block;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: 500;
   line-height: var(--leading-tight);
 }
@@ -479,8 +489,9 @@ body:has(#workspace:not([hidden])) > #main {
   display: grid;
   flex-shrink: 0;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: var(--space-6);
+  height: var(--space-6);
+  margin-right: calc(-1 * var(--space-1));
   padding: 0;
   border: 0;
   border-radius: var(--radius-md);
@@ -502,7 +513,7 @@ body:has(#workspace:not([hidden])) > #main {
 .new-dm-form label {
   display: block;
   margin-bottom: var(--space-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 .new-dm-form select {
   width: 100%;
@@ -511,7 +522,7 @@ body:has(#workspace:not([hidden])) > #main {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 .new-dm-form > div {
   display: flex;

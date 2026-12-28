@@ -155,7 +155,8 @@ test('per-instance keys remain stable across simultaneous first use and never ex
     assert.equal(Buffer.from(value.public_key, 'base64url').length, 65);
   }
 });
-test('push payloads are encrypted, target valid recipient sessions, and expired subscriptions are removed', async () => {
+test('push payloads are encrypted, target valid recipient sessions, and expired subscriptions are removed', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => {});
   const sub = await subscription();
   await expectApi(201, '/push/subscriptions', browser(sub));
   const identity = (await (await api('/me')).json()).principal;
@@ -207,6 +208,11 @@ test('push payloads are encrypted, target valid recipient sessions, and expired 
     thread: 'thr_private',
     origin,
     send: async () => new Response('', { status: 410 }),
+  });
+  assert.deepEqual(JSON.parse(warnings.mock.calls.at(-1).arguments[0]), {
+    code: 'push_subscription_retired',
+    principal_id: identity.id,
+    status: 410,
   });
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_subscriptions').get().n, 0);
   await expectApi(201, '/push/subscriptions', browser(sub));
@@ -705,4 +711,48 @@ test('encrypted previews include bounded committed content and correct channel/D
   } finally {
     await api('/push/subscriptions', browser({ endpoint: sub.endpoint }, 'DELETE'));
   }
+});
+
+test('a stale provider rejection cannot remove a refreshed subscription for the same session', async () => {
+  const identity = await renewBrowser();
+  const sub = await subscription('https://fcm.googleapis.com/fcm/send/stale-response');
+  await expectApi(201, '/push/subscriptions', browser(sub));
+  let attempts = 0;
+  await notifyPush({ DB: db }, [identity.id], {
+    thread: 'thr_team',
+    origin,
+    send: async (url) => {
+      if (String(url) !== sub.endpoint) return new Response('', { status: 201 });
+      attempts++;
+      await expectApi(201, '/push/subscriptions', browser(sub));
+      return new Response('', { status: 410 });
+    },
+  });
+  assert.equal(attempts, 1);
+  assert.equal(
+    db.prepare('SELECT COUNT(*) n FROM push_subscriptions WHERE endpoint=?').get(sub.endpoint).n,
+    1,
+  );
+});
+
+test('an old unsubscribe cannot retire a refreshed browser generation', async () => {
+  await renewBrowser();
+  const sub = await subscription('https://fcm.googleapis.com/fcm/send/rebind');
+  const save = () => api('/push/subscriptions', browser(sub));
+  const first = await save();
+  const next = await save();
+  assert.equal(first.status, 201);
+  assert.equal(next.status, 201);
+  const old = await first.json(),
+    current = await next.json();
+  assert.notEqual(old.generation, current.generation);
+  const request = browser({ endpoint: sub.endpoint });
+  request.method = 'DELETE';
+  request.headers['If-Match'] = old.generation;
+  await expectApi(409, '/push/subscriptions', request);
+  assert.equal(
+    db.prepare('SELECT generation FROM push_subscriptions WHERE endpoint=?').get(sub.endpoint)
+      .generation,
+    current.generation,
+  );
 });

@@ -1,86 +1,34 @@
 // @ts-check
 // Tasks coordinates navigation, the list, and reads for the signed-in identity.
 import { $, $$, el } from '../shared/dom.js';
-import { taskIcon as icon } from './task-cards.js';
-import { rowOwner, taskRow } from './task-row.js';
+import { addTasks, FILTERS, pickedUp, renderTaskList, validTask } from './task-list.js';
+import { rowOwner } from './task-row.js';
 import { taskDirectory } from './task-roster.js';
 import { createTasksStore } from './tasks-store.js';
-import { appendPage } from '../chat/paged-feed.js';
 import { unauthorized } from '../shared/api-client.js';
-import { button } from './task-controls.js';
+import { button, empty } from './task-controls.js';
 import { TaskDialogs } from './task-dialogs.js';
 import { renderTaskDetail } from './task-detail.js';
-/** @import {Task} from './task-actions.js' */
+/** @import { Task, Person, Message } from '../types.js' */
+/** @import { DirectorySource } from './task-roster.js' */
+/** @import { Api, ApiError } from '../shared/api-client.js' */
+/** @import { Context } from './task-editor.js' */
+/** @import {Filter, Rows} from './task-list.js' */
 /** @import {Click} from './task-controls.js' */
 /** @typedef {ReturnType<typeof createTasksStore>} Store */
-/** @param {...Node} children */
-function empty(...children) {
-  const node = el('div', 'tasks-empty');
-  node.append(...children);
-  return node;
-}
-/** @typedef {'open' | 'done' | 'archived'} Filter */
-/** The lists: each one's query and empty state. Archived opens from the end of Done. @type {Record<Filter, { label: string, query: Record<string, string>, empty: [string, string] }>} */
-const FILTERS = {
-  open: {
-    label: 'Open',
-    query: { status: 'active' },
-    empty: [
-      'No open tasks',
-      'Create a task here or turn a chat message into one. Assign it to yourself or an agent.',
-    ],
-  },
-  done: {
-    label: 'Done',
-    query: { status: 'done' },
-    empty: ['No finished tasks yet', 'Completed tasks and their results will appear here.'],
-  },
-  archived: {
-    label: 'Archived',
-    query: { archived: '1' },
-    empty: ['No archived tasks', 'Archived tasks keep their result and links.'],
-  },
-};
-/** Whether `after` is the moment someone picked up `before`. @param {Task | undefined | null} before @param {Task} after */
-const pickedUp = (before, after) => Boolean(before && !before.accepted_by && after.accepted_by);
-
-/** @param {Filter} filter @param {Task[]} items @param {string | undefined} me
- * @returns {[string, Task[]][]} */
-function groups(filter, items, me) {
-  if (filter !== 'open') return [[FILTERS[filter].label, items]];
-  /** @type {Record<string, Task[]>} */
-  const buckets = { mine: [], accepted: [], blocked: [], open: [] };
-  for (const task of items) {
-    const mine =
-      me &&
-      task.status !== 'done' &&
-      (task.blocked_on === me ||
-        task.accepted_by === me ||
-        (task.status === 'open' && task.requested_to === me));
-    buckets[mine ? 'mine' : task.status]?.push(task);
-  }
-  return [
-    ['Needs you', buckets.mine],
-    ['In progress', buckets.accepted],
-    ['Blocked', buckets.blocked],
-    ['Not started', buckets.open],
-  ];
-}
-
 export class Tasks {
   /** @type {Filter} */ filter = 'open';
   /** @type {Store | null} */ store = null;
   /** @type {Task | null} */ current = null;
-  /** @type {Task[] | null} */ items = null;
+  /** @type {Rows | null} */ items = null;
   /** @type {string | null} */ selectedId = null;
   /** @type {string | null} */ cursor = null;
-  /** @type {Promise<boolean> | null} */ refreshing = null;
-  request = 0;
+  /** @type {{extend:boolean} | null} */ listRead = null;
   detailRequest = 0;
   directoryVersion = '';
   /**
-   * @param {{ panel: HTMLElement, api: (path: string, options?: any) => Promise<any>, getPeople: () => Map<string, import('../types.js').Person>, directoryReady:()=>boolean, getThread: (id:string)=>any, onNavigate: (id: string | null) => void,
-   *   onOpenNavigation: Click, onOpenMessage: (message: { id: string, thread_id: string }) => void, onPosted?: (message: any) => void, onChange?: () => void }} options
+   * @param {DirectorySource & { panel: HTMLElement, api: Api, onNavigate: (id: string | null) => void,
+   *   onOpenNavigation: Click, onOpenMessage: (message: { id: string, thread_id: string }) => void, onPosted?: (message: Message|undefined) => void, onChange?: () => void }} options
    */
   constructor(options) {
     this.options = options;
@@ -93,10 +41,9 @@ export class Tasks {
       directory: this.directory,
       tell: (message, error) => this.tell(message, error),
       onConflict: () => void this.loadDetail(),
+      onReviewed: () => void this.refresh(),
       onSaved: (response) => {
         this.tell('Saved');
-        // A pre-save read can no longer satisfy the list or detail. Navigation refreshes both.
-        this.refreshing = null;
         onPosted?.(response.message);
         if (response.task) {
           this.selectedId = response.task.id;
@@ -129,8 +76,7 @@ export class Tasks {
   // Rows and cursors belong to one filter and identity, even if its next read fails.
   /** @param {Filter} next */
   resetList(next) {
-    this.request++;
-    this.refreshing = this.cursor = this.selectedId = this.current = null;
+    this.listRead = this.cursor = this.selectedId = this.current = null;
     this.items = null;
     this.filter = next;
     this.tell();
@@ -160,9 +106,8 @@ export class Tasks {
       blocked.textContent = 'Needs input from ' + who(this.current.blocked_on);
     if (this.items) this.refreshOwners(this.items);
   }
-  /** @param {Task[]} items */
-  refreshOwners(items) {
-    const byId = new Map(items.map((task) => [task.id, task]));
+  /** @param {Rows} byId */
+  refreshOwners(byId) {
     for (const row of this.view.list.querySelectorAll('[data-task-row]')) {
       const task = byId.get(row.getAttribute('data-task-row') || '');
       const label = row.querySelector('.task-row-owner > span:last-child');
@@ -170,21 +115,48 @@ export class Tasks {
     }
   }
   tell(message = '', error = false) {
+    delete this.view.status.dataset.read;
     this.view.status.textContent = message;
     this.view.status.classList.toggle('is-error', error);
     this.view.status.classList.remove('is-fleeting');
     // Restart the fade on the next frame, so a repeated note shows again.
     if (message && !error)
-      requestAnimationFrame(() => this.view.status.classList.add('is-fleeting'));
+      requestAnimationFrame(() => {
+        if (!this.view.status.classList.contains('is-error'))
+          this.view.status.classList.add('is-fleeting');
+      });
   }
-  fail(error) {
-    if (!unauthorized(error)) this.tell(error.message, true);
+  /** @param {'list'|'detail'} source */
+  clearFailure(source) {
+    if (this.view.status.dataset.read === source) this.tell();
+  }
+  /** @param {ApiError} error @param {'list'|'detail'} source */
+  fail(error, source, extend = false) {
+    if (unauthorized(error)) return;
+    this.tell(error.message, true);
+    this.view.status.dataset.read = source;
+    const detail = source === 'detail';
+    if (detail)
+      this.view.detail
+        .querySelector('.task-detail-loading')
+        ?.replaceWith(empty(el('h2', '', 'Couldn’t open this task')));
+    const retry = button(
+      detail ? 'Retry loading task' : 'Retry loading tasks',
+      async () => {
+        retry.disabled = true;
+        if (detail) await this.loadDetail();
+        else await this.loadList(extend && !!this.cursor);
+      },
+      'task-retry',
+    );
+    this.view.status.append(' ', retry);
   }
   pendingNotice() {
-    return this.store?.pending()
+    const pending = this.store?.pending();
+    return pending
       ? [
           button(
-            'Finish an unconfirmed change',
+            'review' in pending ? 'Review an incomplete save' : 'Finish an unconfirmed change',
             (event) => this.dialogs.openRetry(event.currentTarget),
             'task-draft-notice',
           ),
@@ -192,19 +164,6 @@ export class Tasks {
       : [];
   }
 
-  appendListActions() {
-    if (this.cursor)
-      this.view.list.append(
-        button('Load more tasks', () => void this.loadList(true), 'task-button task-load-more'),
-      );
-    else if (this.filter === 'done')
-      (this.view.list.querySelector('.tasks-empty') ?? this.view.list).append(
-        button('Archived tasks', () => this.choose('archived'), {
-          className: 'task-list-more',
-          symbol: 'arrow',
-        }),
-      );
-  }
   selectTab() {
     const shown = this.filter === 'archived' ? 'done' : this.filter;
     for (const tab of this.view.tabs) {
@@ -212,84 +171,50 @@ export class Tasks {
       tab.setAttribute('aria-pressed', String(tab.dataset.filter === shown));
     }
   }
-  renderList(before) {
-    this.selectTab();
-    const view = {
-      ...this.directory,
-      selectedId: this.selectedId,
-      onNavigate: this.options.onNavigate,
-    };
-    const scroll = this.view.list.scrollTop,
-      focus = this.view.list.querySelector(':focus')?.getAttribute('data-task-row');
-    let restoreFocus;
-    this.view.list.replaceChildren(...this.pendingNotice());
-    if (this.filter === 'archived')
-      this.view.list.append(
-        button('Done tasks', () => this.choose('done'), {
-          className: 'task-list-back',
-          symbol: 'back',
-        }),
-      );
-    if (!this.items) return;
-    if (!this.items.length) {
-      const [heading, hint] = FILTERS[this.filter].empty;
-      this.view.list.append(empty(icon(), el('h2', '', heading), el('p', '', hint)));
-    }
-    for (const [label, tasks] of groups(this.filter, this.items, this.directory.me())) {
-      if (!tasks.length) continue;
-      const group = el('section', 'task-group'),
-        heading = el('h2');
-      heading.append(el('span', '', label), el('span', 'task-group-count', String(tasks.length)));
-      group.append(heading);
-      for (const task of tasks) {
-        const row = taskRow(task, { ...view, claimed: pickedUp(before.get(task.id), task) });
-        if (task.id === focus) restoreFocus = row;
-        group.append(row);
-      }
-      this.view.list.append(group);
-    }
-    this.appendListActions();
-    this.view.list.scrollTop = scroll;
-    restoreFocus?.focus({ preventScroll: true });
+  loadMore() {
+    if (this.listRead) this.listRead.extend = true;
+    else void this.loadList(true);
   }
-  displayPage(response, more) {
-    if (!this.items) this.tell();
-    const before = new Map((this.items ?? []).map((task) => [task.id, task]));
-    this.items = more && this.items ? appendPage(this.items, response.items) : response.items;
-    this.cursor = response.has_more ? response.next_cursor : null;
-
-    this.renderList(before);
-  }
-  /** Reads one page, then more until `atLeast` tasks are read. @param {string | null} after @param {number} atLeast */
-  async readTasks(after, atLeast) {
-    const query = new URLSearchParams({ limit: '50', ...FILTERS[this.filter].query });
-    if (after) query.set('after', after);
-    /** @type {Task[]} */ let items = [];
-    let page;
-    do {
-      page = await this.options.api('/tasks?' + query);
-      items = appendPage(items, page.items);
-      query.set('after', page.next_cursor);
-    } while (page.has_more && items.length < atLeast);
-    return { ...page, items };
-  }
+  // A refresh supersedes a stale read but carries forward any request for the next page.
   async loadList(more = false) {
     if (this.options.panel.hidden || !this.store) return true;
-    const ticket = ++this.request;
+    const read = { extend: more || !this.cursor || !!this.listRead?.extend };
+    this.listRead = read;
     try {
-      // A refresh reads as many tasks as are shown, so it keeps the pages Load more added.
-      const response = await (more
-        ? this.readTasks(this.cursor, 0)
-        : this.readTasks(null, this.items?.length ?? 0));
-      if (ticket === this.request) this.displayPage(response, more);
+      await this.readTasks(read, more);
       return true;
     } catch (error) {
-      if (ticket === this.request) this.fail(error);
+      if (read !== this.listRead) return true;
+      this.fail(error, 'list', read.extend);
       return false;
+    } finally {
+      if (read === this.listRead) this.listRead = null;
     }
   }
+
+  /** Refresh the loaded range. If it ended on a full page, include the next arrival.
+   * @param {{extend:boolean}} read @param {boolean} more */
+  async readTasks(read, more) {
+    const query = new URLSearchParams({ limit: '50', ...FILTERS[this.filter].query });
+    const previous = this.items?.size ?? 0;
+    const items = new Map(more ? this.items : null);
+    let cursor = more ? this.cursor : null;
+    do {
+      if (cursor) query.set('after', cursor);
+      const page = await this.options.api('/tasks?' + query);
+      if (this.listRead !== read) return;
+      cursor = addTasks(items, page, cursor);
+    } while (cursor && items.size < previous + Number(read.extend));
+    const before = this.items;
+    this.clearFailure('list');
+    this.items = items;
+    this.cursor = cursor;
+    renderTaskList(this, before);
+  }
+  /** @param {ApiError} error */
   detailFailure(error) {
-    if ([403, 404].includes(error.status)) {
+    if (error.status === 403 || error.status === 404) {
+      this.clearFailure('detail');
       this.current = null;
       this.view.detail.replaceChildren(
         empty(
@@ -298,7 +223,17 @@ export class Tasks {
           button('Back to Tasks', () => this.options.onNavigate(null)),
         ),
       );
-    } else this.fail(error);
+    } else this.fail(error, 'detail');
+  }
+  /** @param {Task} task @param {string} id */
+  showDetail(task, id) {
+    if (!validTask(task) || task.id !== id)
+      throw new Error('Couldn’t confirm this task. Try again.');
+    this.clearFailure('detail');
+    if (JSON.stringify(task) === JSON.stringify(this.current)) return;
+    const claimed = this.current?.id === task.id && pickedUp(this.current, task);
+    this.current = task;
+    renderTaskDetail(this, claimed);
   }
   async loadDetail() {
     if (this.options.panel.hidden || !this.selectedId || !this.store) return true;
@@ -308,11 +243,7 @@ export class Tasks {
     try {
       const { task } = await this.options.api('/tasks/' + id);
       if (!isCurrent()) return true;
-      if (JSON.stringify(task) !== JSON.stringify(this.current)) {
-        const claimed = this.current?.id === task.id && pickedUp(this.current, task);
-        this.current = task;
-        renderTaskDetail(this, claimed);
-      }
+      this.showDetail(task, id);
       return true;
     } catch (error) {
       if (isCurrent()) this.detailFailure(error);
@@ -321,22 +252,15 @@ export class Tasks {
   }
   refresh = async () => {
     if (this.options.panel.hidden || !this.store || document.hidden) return true;
-    if (this.refreshing) return this.refreshing;
-    const work = Promise.all([this.loadList(), this.loadDetail()]).then((results) =>
-      results.every(Boolean),
-    );
-    this.refreshing = work;
-    try {
-      return await work;
-    } finally {
-      if (this.refreshing === work) this.refreshing = null;
-    }
+    const results = await Promise.all([this.loadList(), this.loadDetail()]);
+    return results.every(Boolean);
   };
 
-  /** @param {Record<string, any>} [context] @param {EventTarget | null} [source] */
+  /** @param {Context} [context] @param {EventTarget | null} [source] */
   openCreate(context = {}, source = null) {
     this.dialogs.openEditor(null, context, source);
   }
+  /** @param {Person|null} value */
   setIdentity(value) {
     this.reset();
     if (value?.id) this.store = createTasksStore({ api: this.options.api, identity: value });
@@ -362,24 +286,23 @@ export class Tasks {
     this.options.panel.hidden = false;
     this.selectedId = id;
     if (changed) {
+      this.clearFailure('detail');
       this.current = null;
       this.view.detail.scrollTop = 0;
     }
     renderTaskDetail(this);
     if (movingWithinList) {
-      this.refreshing = null;
       this.moveSelection(closing);
       // A pending refresh for another task must never hold up this selection.
       void this.loadDetail();
       return;
     }
-    this.renderList(new Map());
+    this.selectTab();
+    renderTaskList(this);
     void this.refresh();
   }
   hide() {
-    this.refreshing = null;
-
-    this.request++;
+    this.listRead = null;
     this.detailRequest++;
     this.options.panel.hidden = true;
   }

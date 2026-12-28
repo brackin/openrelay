@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 import { directThreadId, insertMembers, messageHistory, openThread } from '../store';
 import { isCustomChannel, renameChannel } from './custom-channels';
 import { fail, id, owner } from '../security';
-import { isSharedChannel, TEAM_THREAD_ID } from './channels';
+import { TEAM_THREAD_ID } from './channels';
 import {
   activePrincipals,
   threadAccess,
@@ -29,6 +29,8 @@ import {
   documented,
   identifier,
   toolMembers,
+  ifMatch,
+  receiptHeader,
   operation,
   historyQuery,
   parse,
@@ -41,6 +43,7 @@ import {
   type Operation,
   type SignedIn,
 } from '../operations';
+import { beginWrite, checkVersion } from '../write-receipts';
 import { run, tx } from '../db';
 import {
   CompactThread,
@@ -59,8 +62,9 @@ const threadKind = refuse(z.enum(['group', 'direct']), {
 
 const createThread = operation({
   client: 'create_thread',
+  headers: receiptHeader,
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   // A direct chat takes its title from the other participant, so title is checked only for groups.
   body: z.object({
     title: documented({ type: 'string', minLength: 1, maxLength: 120 }),
@@ -72,7 +76,8 @@ const createThread = operation({
     'The creator is included automatically. Group title is required. Direct chats need exactly one other member, reuse the same pair, and cannot accept more members. ' +
     'Total group size is at most 32.',
   responses: { 201: { schema: z.object({ thread: Thread }) } },
-  run({ env, p }, { body }) {
+  run(c, { body }) {
+    const { env, p } = c;
     const members = [...new Set([p.id, ...body.members])];
     const participants = activePrincipals(env, members);
     if (members.length < 2 || members.length > 32)
@@ -80,17 +85,22 @@ const createThread = operation({
     const direct = body.kind === 'direct';
     if (direct && members.length !== 2)
       fail(400, 'invalid_members', 'A direct conversation has two participants.');
-    const thread = direct ? directThreadId(members) : id('thr');
+    let thread = direct ? directThreadId(members) : id('thr');
     const name = direct ? peerName(participants, p.id) : parse(title, body.title);
-    tx(env.DB, () =>
+    tx(env.DB, () => {
+      const prior = beginWrite(c, body, thread);
+      if (prior?.resource != null) {
+        thread = prior.resource;
+        return;
+      }
       openThread(env.DB, {
         id: thread,
         createdBy: p.id,
         title: name,
         members,
         kind: body.kind ?? 'group',
-      }),
-    );
+      });
+    });
     return reply({ thread: threadMetadata({ env, p }, threadAccess(env, thread, p), false) }, 201);
   },
   mcp: {
@@ -98,9 +108,16 @@ const createThread = operation({
     idempotent: false,
     description:
       'Create a separate group when a restricted audience is needed. For ordinary shared discussions, send a new top-level message to Team instead. ' +
-      'You are included automatically; creation is not idempotent.',
-    args: { title: z.string().min(1).max(120), members: toolMembers },
-    request: (args) => ({ body: { ...args, kind: 'group' } }),
+      'You are included automatically; supply idempotency_key to retry group creation safely.',
+    args: {
+      title: z.string().min(1).max(120),
+      members: toolMembers,
+      idempotency_key: z.string().min(1).max(128).optional(),
+    },
+    request: ({ idempotency_key, ...args }) => ({
+      ...(idempotency_key !== undefined ? { key: idempotency_key } : {}),
+      body: { ...args, kind: 'group' },
+    }),
     present: (result) => ({ thread: threadSummary(result.thread) }),
   },
 });
@@ -108,7 +125,7 @@ const createThread = operation({
 const addMembers = operation({
   client: 'add_participants',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   body: z.object({ members: principalIds('members') }),
   summary: 'Add active participants to a group',
@@ -149,7 +166,7 @@ const addMembers = operation({
 const readThreadReceipts = operation({
   client: 'get_thread_receipts',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   query: z.object({ message_ids: messageIds }),
   mcp: {
@@ -176,28 +193,41 @@ const readThreadReceipts = operation({
 });
 
 const renameThread = operation({
+  once: true,
+  headers: ifMatch('current thread title'),
   method: 'PATCH',
   path: '/threads/{id}',
   auth: 'signed-in',
   params: pathId,
-  body: z.object({ title }),
+  body: z.object({
+    title,
+    expected_title: text('expected_title', 120)
+      .optional()
+      .describe('Name observed when editing began.'),
+  }),
   summary: 'Rename a group',
   description:
-    'Custom channels require the owner. Other groups require active membership, including for human observers. Direct chat names follow participant identities; shared channel names are fixed.',
+    'Custom channels require the owner. Other groups require active membership, including for human observers. Direct chat names follow participant identities; the Team name is fixed.',
   responses: z.object({ thread: Thread }),
   admit({ env, p }, { id: thread }) {
     const current = threadAccess(env, thread, p);
     if (current.id === TEAM_THREAD_ID) fail(400, 'team_title', 'The shared channel is named Team.');
-    if (isSharedChannel(thread))
-      fail(400, 'shared_channel_title', 'Shared channel names cannot be changed.');
     if (current.kind === 'direct') fail(400, 'direct_title', 'Direct chats use participant names.');
     requireThreadMember(env, thread, p);
     return current;
   },
   // Membership is checked again at the write, as it may end while the body arrives.
-  run({ env, p }, { params: { id: thread }, body }, current) {
+  run({ env, p, request }, { params: { id: thread }, body }, current) {
     tx(env.DB, () => {
       requireThreadMember(env, thread, p);
+      const latest = threadAccess(env, thread, p);
+      checkVersion(request, latest.title);
+      if (latest.title !== (body.expected_title ?? current.title) && latest.title !== body.title)
+        fail(
+          409,
+          'version_conflict',
+          'The name changed. Refresh the conversation before renaming it.',
+        );
       if (isCustomChannel(env.DB, thread)) {
         owner(p);
         renameChannel(env.DB, thread, body.title);
@@ -225,7 +255,7 @@ function threadHistory(
 const readThread = operation({
   client: 'read_thread',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   query: z.object({
     compact,

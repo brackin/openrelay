@@ -9,6 +9,7 @@ import {
 } from './types';
 import {
   both,
+  exists,
   many,
   maybe,
   num,
@@ -43,6 +44,7 @@ type StoredMessage = Decoded<typeof isHistoryRow> & {
   request_hash?: unknown;
   text_mentions?: unknown;
   edited_at?: unknown;
+  revision?: unknown;
   audience?: unknown;
 };
 // Bound serialized item content as well as item count. The API envelope and thread
@@ -57,6 +59,15 @@ export function mentionTargets(stored: string | null | undefined): string[] {
   const targets = parseJsonColumn(present(stored) ? stored : '[]');
   return isTargets(targets) ? targets : [];
 }
+function messageAudience(mentions: StoredMessage['mentions'], audience: unknown) {
+  const targets = mentionTargets(mentions);
+  return {
+    ...(targets.length > 0 ? { mentions: targets } : {}),
+    ...(audience === 'all' && targets.length ? { notify: 'all' as const } : {}),
+    ...(audience === 'inherited' ? { inherited: true as const } : {}),
+    ...(audience === 'review' ? { requires_recipients: true as const } : {}),
+  };
+}
 // Keep metadata selected by each caller, but never expose the private retry hash.
 export function decodeMessage<T extends StoredMessage>(row: T) {
   const {
@@ -68,17 +79,15 @@ export function decodeMessage<T extends StoredMessage>(row: T) {
     mentions,
     topic_root_id,
     edited_at,
+    revision,
     ...message
   } = row;
-  const targets = mentionTargets(mentions);
   return {
     ...message,
+    ...(typeof revision === 'number' ? { revision } : {}),
     ...(present(reply_to) ? { reply_to } : {}),
     ...(present(topic_root_id) ? { topic_root_id } : {}),
-    ...(targets.length > 0 ? { mentions: targets } : {}),
-    ...(audience === 'all' && targets.length ? { notify: 'all' as const } : {}),
-    ...(audience === 'inherited' ? { inherited: true as const } : {}),
-    ...(audience === 'review' ? { requires_recipients: true as const } : {}),
+    ...messageAudience(mentions, audience),
     ...(typeof edited_at === 'string' && present(edited_at) ? { edited_at } : {}),
     content: parseJsonColumn(content),
   };
@@ -206,25 +215,51 @@ function getMessage(db: Db, id: string) {
 }
 
 type PageOptions = { after: string; limit: number };
-export function listInbox(
-  db: Db,
-  principal: string,
-  options: PageOptions & { include_acked: boolean; attention_only: boolean },
-) {
-  const { after, limit, include_acked, attention_only } = options;
+type InboxOptions = PageOptions & {
+  include_acked: boolean;
+  attention_only: boolean;
+  turn: string | undefined;
+  managed: boolean;
+};
+
+function warnSkippedPending(db: Db, principal: string, options: InboxOptions) {
+  const cursor = Number(options.after);
+  if (cursor <= 0 || options.include_acked || options.turn !== undefined || options.managed) return;
+  if (
+    exists(
+      db,
+      `SELECT 1 FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND message_seq<=? ${options.attention_only ? 'AND wake_requested=1' : ''}`,
+      principal,
+      cursor,
+    )
+  )
+    console.warn(JSON.stringify({ code: 'inbox_cursor_skipped_pending', principal_id: principal }));
+}
+
+export function listInbox(db: Db, principal: string, options: InboxOptions) {
+  const { after, limit, include_acked, attention_only, turn, managed } = options;
   const cursor = Number(after);
   const rows = many(
     db,
     both(isMessageRow, shape({ acked_at: maybe(text) })),
-    `SELECT m.*, d.acked_at FROM deliveries d
+    `SELECT m.*, d.acked_at, (SELECT MAX(id) FROM message_edits WHERE message_id=m.id) revision FROM deliveries d
     JOIN messages m ON m.seq = d.message_seq
     WHERE d.recipient_id = ? AND d.message_seq > ? ${include_acked ? '' : 'AND d.acked_at IS NULL'}
     ${attention_only ? 'AND d.wake_requested = 1' : ''}
+    ${
+      turn !== undefined
+        ? 'AND EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq AND w.attempt=? AND w.revision=COALESCE((SELECT MAX(id) FROM message_edits WHERE message_id=m.id),0))'
+        : managed
+          ? 'AND NOT EXISTS (SELECT 1 FROM delivery_turns w WHERE w.recipient_id=d.recipient_id AND w.message_seq=d.message_seq)'
+          : ''
+    }
     ORDER BY d.message_seq ASC LIMIT ?`,
     principal,
     cursor,
+    ...(turn === undefined ? [] : [turn]),
     limit + 1,
   );
+  if (!rows.length) warnSkippedPending(db, principal, options);
   return messagePage(rows, cursor, limit);
 }
 

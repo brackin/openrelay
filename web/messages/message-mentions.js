@@ -6,10 +6,13 @@ import { profileIcon } from '../chat/conversation-view.js';
 import { el, viewportBox } from '../shared/dom.js';
 
 let serial = 0;
+/** @param {unknown} value */
 const id = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
+/** @param {Person} person */
 const active = (person) => person && person.active !== 0 && person.active !== false;
 
 // The person's avatar as Chat shows it everywhere, at the picker's size.
+/** @param {Person} person */
 function portrait(person) {
   const avatar = profileIcon(person);
   avatar.classList.add('mention-avatar');
@@ -36,6 +39,7 @@ function pickerAction(event) {
     return 'choose';
   return null;
 }
+/** @param {HTMLElement} surface @param {Element} anchor */
 function position(surface, anchor) {
   const { left, top, width, height } = viewportBox(),
     rect = anchor.getBoundingClientRect();
@@ -49,6 +53,7 @@ function position(surface, anchor) {
   surface.style.top = Math.max(top + 8, Math.min(y, top + height - box.height - 8)) + 'px';
 }
 
+/** @param {HTMLTextAreaElement} input */
 function attachList(input) {
   const picker = el('div', 'mention-picker'),
     list = el('div', 'mention-options'),
@@ -146,6 +151,7 @@ export class MentionComposer {
     }
   }
 
+  /** @param {number} index */
   highlight(index) {
     const { picker, list, input, options } = this;
     const selected = (index + options.length) % options.length;
@@ -224,6 +230,7 @@ export class MentionComposer {
 
     if (opening) getChatMotion(picker.ownerDocument).surface(picker);
   }
+  /** @param {number} index */
   choose(index) {
     const { input, options, range, composing, onSelect } = this;
     const person = options[index],

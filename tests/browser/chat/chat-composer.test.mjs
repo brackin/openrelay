@@ -224,6 +224,22 @@ browserTest(
           'recipient menu fits horizontally',
         );
         assert.ok(bounds.total > bounds.height, 'long recipient menu scrolls internally');
+        if (viewport.width >= 1024) {
+          // Keyboard navigation must reveal the recipient's name as well as the checkbox.
+          for (const choice of await choices.all()) {
+            await page.keyboard.press('Tab');
+            const visible = await choice.evaluate((input) => {
+              const row = input.closest('.attention-option').getBoundingClientRect();
+              const panel = input.closest('fieldset').getBoundingClientRect();
+              return (
+                input === document.activeElement &&
+                row.top >= panel.top &&
+                row.bottom <= panel.bottom
+              );
+            });
+            assert.ok(visible, `${prefix} shows the entire focused recipient`);
+          }
+        }
         await choices.last().check();
         assert.equal(await choices.last().isChecked(), true);
         assert.ok(

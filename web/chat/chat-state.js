@@ -11,10 +11,7 @@ export const PAGE_SIZE = 30;
 export const CHANGE_INTERVAL = 2000;
 export const METADATA_INTERVAL = 30000;
 export const LIVE_RECONCILE_INTERVAL = 30000;
-export const SHARED_CHANNELS = [
-  { id: 'thr_team', name: 'Team', link: '#team-link' },
-  { id: 'thr_random', name: 'Random', link: '#random-link' },
-];
+export const TEAM_THREAD_ID = 'thr_team';
 /**
  * A transcript's reading place: the first row in view, its offset and the scroll position, and
  * whether the transcript was pinned to its end.
@@ -34,7 +31,7 @@ export const SHARED_CHANNELS = [
  * @typedef {Record<string, unknown>} Changes The /browser/changes counters. A changed counter means that part needs reading again.
  * @typedef {'chat' | 'inbox' | 'tasks' | 'waiting'} ViewName The workspace shows a conversation, the Inbox, Tasks or what is waiting on the owner.
  * @typedef {keyof typeof PANES} PaneName
- * @typedef {Pick<Message, 'id' | 'thread_id' | 'seq' | 'topic_root_id'>} MessageTarget
+ * @typedef {Pick<Message, 'id' | 'thread_id'> & {seq:number|string, topic_root_id?:string|null}} MessageTarget
  */
 /**
  * The agents working on a request, by conversation, as last read from /browser/working, on this
@@ -45,14 +42,14 @@ export const SHARED_CHANNELS = [
  */
 /**
  * A question someone asked the owner about a discussion, as /owner-questions lists it.
- * @typedef {{ topic_root_id: string, thread_id: string, conversation: { title: string, kind: string }, excerpt: string,
- *   question: string, asked_by: string, asked_by_name: string, asked_at: string }} OwnerQuestion
+ * @typedef {import('../types.js').OwnerQuestion} OwnerQuestion
  * The open questions as last read for the signed-in person, the total, errors and pending resolutions.
  * @typedef {{ items: OwnerQuestion[], total: number, loaded: boolean, requests: number, error: string,
  *   resolving: Set<string> }} Questions
  * Where this page is in the edit history: the last edit applied (null until the first change
  * snapshot), the newest a snapshot reported, and whether a read of the edits is running.
- * @typedef {{ cursor: bigint | null, target: bigint, running: boolean }} EditsLane
+ * @typedef {{ cursor: bigint | null, target: bigint, running: boolean,
+ *   reads: Set<Map<string, import('./chat-edits.js').Edit>> }} EditsLane
  */
 /**
  * Page state for one signed-in identity, or for none. threads and sending are also read with the
@@ -61,19 +58,20 @@ export const SHARED_CHANNELS = [
  * preview only, replaced by the conversation's own load. draftGroups is absent for a single
  * array, null if splitting failed, or holds the last successful writes for this identity.
  * @typedef {{ me: Person | null, selected: string | null, view: ViewName, taskId: string | null,
- *   people: Map<string, Person>, threads: Map<string | null | undefined, Thread>, channels: Map<string, Thread>,
+ *   people: Map<string, Person>, threads: Map<string | null | undefined, Thread>,
  *   customChannels: Map<string,Thread>, channelVersion: number,
- *   channelErrors: Map<string, { thread_id: string, message: string }>, threadPages: { next: string, hasMore: boolean }[],
+ *   teamError: string, threadPages: { next: string, hasMore: boolean }[],
  *   threadBusy: boolean, threadRefreshQueued: boolean, threadListDirty: boolean, feed: Feed, transcripts: Map<string, Element[]>, branch: Branch | null, pollPage: number,
  *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
- *   sending: Set<string | null>, syncing: boolean, forceSync: boolean, changes: Changes | null,
+ *   sending: Set<string | null>, closingTopics: Set<string>,
+ *   editor: import('../messages/message-editing.js').Editor | null, syncing: boolean, forceSync: boolean, changes: Changes | null,
  *   detailsRunning: boolean, detailsChanges: Changes | null,
  *   detailsPending: { snapshot: Changes, force: boolean, metadataFresh: boolean } | null, metadataAt: number, retryDelay: number,
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
- * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, changeQueued: boolean,
+ * @typedef {{ epoch: number, selection: number, branchSelection: number, pending: Pending | null, signIn: AbortController | null, changeQueued: boolean,
  *   snapshotRead: { controller: AbortController, interrupted: boolean } | null,
- *   liveTimer: number | null, rootStatusDirty: boolean, presence: Map<string, any>, presenceAvailable: boolean,
+ *   liveTimer: number | null, rootStatusDirty: boolean, visibleDirty: boolean, presence: Map<string, import('../settings/agent-activity.js').Presence>, presenceAvailable: boolean,
  *   presenceObservedAt: string | null, presenceReceivedAt: number, activityRenderedAt: number,
  *   presencePending: { stale: boolean } | null, presenceRequestedAt: number }} PageState
  * @typedef {PageState & IdentityState} ChatState
@@ -90,6 +88,7 @@ export const SHARED_CHANNELS = [
  *   openMessage: (target: { id: string, thread: string | null | undefined, known?: MessageTarget | null }) => Promise<void>,
  *   openDiscussion: (id: string) => Promise<void>,
  *   send: (prefix: PaneName) => Promise<void>,
+ *   refreshThreadState: () => Promise<boolean>,
  *   renderThreadState: (rootId: string) => void,
  *   applyEdits: (edits: import('./chat-edits.js').Edit[]) => void,
  * }} ChatActions
@@ -151,10 +150,6 @@ export const PANES = {
   },
 };
 export const PANE_NAMES = /** @type {PaneName[]} The keys of PANES. */ (Object.keys(PANES));
-/** @param {string | null | undefined} id */
-export function sharedChannel(id) {
-  return SHARED_CHANNELS.find((channel) => channel.id === id);
-}
 /** Custom channels remain groups on the wire. Their IDs never belong to a DM or an ordinary group.
  * @param {string | null | undefined} id */
 export function customChannel(id) {
@@ -174,10 +169,9 @@ export function identityState(me, selected) {
     taskId: null,
     people: new Map(),
     threads: new Map(),
-    channels: new Map(),
     customChannels: new Map(),
     channelVersion: 0,
-    channelErrors: new Map(),
+    teamError: '',
     threadPages: [],
     threadBusy: false,
     threadRefreshQueued: false,
@@ -189,6 +183,8 @@ export function identityState(me, selected) {
     drafts: new Map(),
     draftGroups: undefined,
     sending: new Set(),
+    closingTopics: new Set(),
+    editor: null,
     syncing: false,
     forceSync: false,
     changes: null,
@@ -206,7 +202,7 @@ export function identityState(me, selected) {
       error: '',
       resolving: new Set(),
     },
-    edits: { cursor: null, target: 0n, running: false },
+    edits: { cursor: null, target: 0n, running: false, reads: new Set() },
     ownBrowserReads: 0n,
   };
 }
@@ -219,10 +215,12 @@ export function createChatState() {
     selection: 0,
     branchSelection: 0,
     pending: null,
+    signIn: null,
     changeQueued: false,
     snapshotRead: null,
     liveTimer: null,
     rootStatusDirty: false,
+    visibleDirty: false,
     presence: new Map(),
     presenceAvailable: false,
     presenceObservedAt: null,

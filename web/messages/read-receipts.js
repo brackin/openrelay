@@ -1,31 +1,40 @@
 // @ts-check
 // Read receipt metadata is cached per message. Only the active button owns a popover.
-/** @import { Message, Person } from '../types.js' */
+/** @import { Message, Person, Reader } from '../types.js' */
+import { isRecord } from '../shared/api-client.js';
 import { clockTime, calendarDay } from '../shared/time.js';
 import { createMetadataBatcher } from './message-metadata.js';
 import { $$, $, el, icon } from '../shared/dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
-/** @typedef {ReturnType<typeof createMetadataBatcher>} Receipts */
+/** @typedef {{recipient_id:string, name:string, kind:string}} Recipient */
+/** @typedef {{readers:Reader[], recipients:Recipient[]}} Receipt */
+/** @typedef {ReturnType<typeof createMetadataBatcher<Receipt>>} Receipts */
 
-/** @param {any} reader */
+/** @param {unknown} reader @returns {reader is Reader} */
 const validReader = (reader) =>
-  typeof reader?.principal_id === 'string' &&
+  isRecord(reader) &&
+  typeof reader.principal_id === 'string' &&
   typeof reader.name === 'string' &&
+  typeof reader.read_at === 'string' &&
   Number.isFinite(Date.parse(reader.read_at));
-/** @param {any} recipient */
+/** @param {unknown} recipient @returns {recipient is Recipient} */
 const validRecipient = (recipient) =>
-  typeof recipient?.recipient_id === 'string' &&
+  isRecord(recipient) &&
+  typeof recipient.recipient_id === 'string' &&
   typeof recipient.name === 'string' &&
   typeof recipient.kind === 'string';
+/** @param {unknown} value @returns {value is Receipt} */
+const validReceipt = (value) =>
+  isRecord(value) &&
+  Array.isArray(value.readers) &&
+  value.readers.every(validReader) &&
+  Array.isArray(value.recipients) &&
+  value.recipients.every(validRecipient);
+
 // First reads are monotonic. An older snapshot cannot erase a known read.
+/** @param {unknown} receipt @param {Receipt | undefined} previous @returns {Receipt | null} */
 function mergeReceipt(receipt, previous) {
-  if (
-    !Array.isArray(receipt?.readers) ||
-    !receipt.readers.every(validReader) ||
-    !Array.isArray(receipt.recipients) ||
-    !receipt.recipients.every(validRecipient)
-  )
-    return null;
+  if (!validReceipt(receipt)) return null;
   if (!previous?.readers.length) return receipt;
   const readers = new Map(previous.readers.map((reader) => [reader.principal_id, reader]));
   for (const reader of receipt.readers) readers.set(reader.principal_id, reader);
@@ -35,10 +44,12 @@ function mergeReceipt(receipt, previous) {
 /** A receipt button's message ID, which element() sets. @param {HTMLElement} button */
 const messageOf = (button) => /** @type {string} */ (button.dataset.receiptMessage);
 const buttons = () => [...$$('button[data-receipt-message]')];
+/** @param {Reader[]} readers */
 const label = (readers) =>
   readers.length === 1
     ? `Read by ${readers[0].name}`
     : `Read by ${readers.length} agents: ${readers.map((reader) => reader.name).join(', ')}`;
+/** @param {string} value @param {Date} now */
 function formatViewTime(value, now) {
   const date = new Date(value),
     time = clockTime(date);
@@ -67,6 +78,7 @@ function updateButton(button, { cache, failed }) {
   count.textContent = readers.length ? String(readers.length) : '';
 }
 
+/** @param {Receipt|undefined} receipt @param {boolean} unavailable */
 function receiptStatus(receipt, unavailable) {
   if (unavailable)
     return receipt?.readers.length
@@ -240,7 +252,7 @@ class ReceiptPopover {
 
 // Names have no change cursor. Compare the actual cached values with the new
 // roster, since a rename can land between a transcript and its receipt request.
-/** @param {Person[]} members */
+/** @param {Person[]} members @returns {(receipt:Receipt)=>boolean} */
 function matchesRoster(members) {
   const names = new Map(members.map(({ id, name }) => [id, name]));
   return (receipt) =>
@@ -276,7 +288,7 @@ export function createReadReceipts({ api, popover }) {
     button.dataset.id = message.id;
     button.setAttribute('aria-controls', popover.id);
     button.setAttribute('aria-expanded', 'false');
-    const count = el('span', '', undefined, { 'aria-hidden': 'true' });
+    const count = el('span', { 'aria-hidden': 'true' });
     count.dataset.receiptCount = '';
     button.append(icon('M4 10.5 8 14.5 16 5.5', '0 0 20 20'), count);
     card.bind(button);

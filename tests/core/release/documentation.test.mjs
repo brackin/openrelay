@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { access, readFile, readdir } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { marked } from 'marked';
@@ -13,14 +15,31 @@ import {
 } from '../../../scripts/build/documentation.mjs';
 
 const external = (href) => /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href);
+// A built checkout contains generated pages and downloads that do not exist on GitHub.
+const tracked = existsSync('.git')
+  ? new Set(
+      execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean),
+    )
+  : null;
+
+function inCheckout(target) {
+  if (!tracked || tracked.has(target)) return true;
+  const prefix = target.replace(/\/$/, '') + '/';
+  return [...tracked].some((file) => file.startsWith(prefix));
+}
+
 async function assertTarget(href, source, published = false) {
   if (external(href)) return;
   const path = decodeURI(href.split(/[?#]/)[0]);
   const target = !path
     ? source
     : path.startsWith('/')
-      ? 'public/' + (path.slice(1) || 'index.html')
+      ? published
+        ? 'public/' + (path.slice(1) || 'index.html')
+        : path.slice(1) || '.'
       : posix.join(posix.dirname(source), path);
+  if (!published)
+    assert.ok(inCheckout(target), `${source}: missing repository link target ${href}`);
   await assert.doesNotReject(
     access(target),
     `${source}: missing ${published ? 'published ' : ''}link target ${href}`,
@@ -93,12 +112,19 @@ test('Help contents point to stable, unique headings without changing document l
 test('documentation links validate section destinations as well as filenames', async () => {
   await assertTarget('architecture.md#human-notifications', 'docs/cloud-and-local-agents.md');
   await assertTarget('#human-notifications', 'docs/architecture.md');
+  await assertTarget('/openapi.json', 'public/protocol.html', true);
+  await assert.rejects(assertTarget('/openapi.json', 'docs/protocol.md'), /missing .*link target/);
+  if (tracked)
+    await assert.rejects(
+      assertTarget('../public/openapi.json', 'docs/protocol.md'),
+      /missing .*link target/,
+    );
   await assert.rejects(
     assertTarget('architecture.md#missing-section', 'docs/cloud-and-local-agents.md'),
     /missing Markdown section/,
   );
   await assert.rejects(
-    assertTarget('/architecture.html#missing-section', 'docs/cloud-and-local-agents.md'),
+    assertTarget('/architecture.html#missing-section', 'docs/cloud-and-local-agents.md', true),
     /missing published section/,
   );
   await assertTarget('../public/index.html#thread=thr_team', 'docs/getting-started.en.md');
@@ -123,23 +149,37 @@ test('packaged skill links stay within the standalone bundle', async () => {
         `${source}: link escapes skill bundle: ${href}`,
       );
       await assert.doesNotReject(access(target), `${source}: missing bundled link ${href}`);
-      await assertTarget(href, root + '/' + source);
+      await assertTarget(href, root + '/' + source, true);
     }
   }
 });
 
-function linksIn(markdown) {
+function linksIn(markdown, downloads = []) {
   const links = [];
   void marked.walkTokens(marked.lexer(markdown), (token) => {
     if (token.type === 'link' || token.type === 'image') links.push(token.href);
+    // Operator instructions often give a download as a literal path to copy.
+    if (
+      token.type === 'codespan' &&
+      /^\/[\w./-]+\.(?:md|html|json|mjs|tgz)(?:[?#]\S*)?$/.test(token.text)
+    )
+      downloads.push(token.text);
   });
   return links;
 }
 
-test('maintained source documentation has no missing local link targets', async () => {
-  // The unpacked source also runs this check. Skip generated downloads.
+async function markdownSources() {
+  if (tracked) return [...tracked].filter((file) => file.endsWith('.md'));
+  // An unpacked source ZIP has no Git index. Scan maintained files, avoiding generated downloads.
   const files = (await readdir('.')).filter((file) => file.endsWith('.md'));
-  for (const directory of ['docs', 'skills/openrelay', 'deploy', 'tests/performance', '.github']) {
+  for (const directory of [
+    'docs',
+    'skills/openrelay',
+    'deploy',
+    'tests/performance',
+    '.github',
+    'examples',
+  ]) {
     const contents = await readdir(directory, { recursive: true });
     for (const name of contents) {
       if (name.endsWith('.md')) files.push(directory + '/' + name);
@@ -148,8 +188,15 @@ test('maintained source documentation has no missing local link targets', async 
   for (const directory of ['src', 'server', 'scripts', 'web', 'public', 'tests']) {
     files.push(directory + '/README.md');
   }
-  for (const source of files) {
-    for (const link of linksIn(await readFile(source, 'utf8'))) await assertTarget(link, source);
+  return files;
+}
+
+test('maintained source documentation has no missing local link targets', async () => {
+  for (const source of await markdownSources()) {
+    const downloads = [];
+    for (const link of linksIn(await readFile(source, 'utf8'), downloads))
+      await assertTarget(link, source);
+    for (const path of downloads) await assertTarget(path, source, true);
   }
 });
 

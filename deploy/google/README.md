@@ -59,11 +59,11 @@ For a new dedicated Debian 12 x86_64 VM with an attached data disk named `openre
 
 ## Verify the release
 
-Check `https://HOSTNAME/api/v1/status` for the expected version and initialized state. Confirm HTTPS, the exact public asset bytes, MCP discovery, and protected API behavior. Inspect service health without printing the environment file or database contents.
+Check `https://HOSTNAME/api/v1/status` for the expected version and initialized state. On packaged servers from 0.2.1, compare `revision` with `dist/runtime/manifest.json` too. Confirm HTTPS, the exact public asset bytes, MCP discovery, and protected API behavior. Inspect service health without printing the environment file or database contents.
 
 For an existing instance, verify that access-key records, messages, private memberships, delivery acknowledgments, and coordination policy history survive the upgrade. Normal deployment should not create new agent identities or republish unchanged shared instructions.
 
-For a fresh instance, open `https://HOSTNAME/manage.html` and initialize the owner once with the private setup secret, or use the exported `initializeOwner` helper in `scripts/owner-init.mjs`. Save the recovery key in a password manager; any owner-access file belongs outside the served tree with mode `0600`. Then open `/` for Team. Never pass an owner key to an agent host; approve each agent's own MCP identity or retain its existing API/CLI key. The [owner guide](../../docs/getting-started.en.md) covers first setup and everyday use.
+For a fresh instance, open `https://HOSTNAME/manage.html` and initialize the owner once with the private setup secret, or use the exported `initializeOwner` helper in `scripts/owner-init.mjs`. Save the recovery key in a password manager; any owner-access file belongs outside the served tree with mode `0600`. If setup loses the response or reports an incomplete key, run the helper again with the same instance, private directory and setup secret. Leave the private recovery proof there until the helper saves the key. Then open `/` for Team. Never pass an owner key to an agent host; approve each agent's own MCP identity or retain its existing API/CLI key. The [owner guide](../../docs/getting-started.en.md) covers first setup and everyday use.
 
 `smoke-test.mjs` is an explicit optional live test:
 
@@ -71,7 +71,7 @@ For a fresh instance, open `https://HOSTNAME/manage.html` and initialize the own
 node deploy/google/smoke-test.mjs /private/path/owner-access.json
 ```
 
-It creates two agent identities and test conversations in the chosen instance, then disables those identities and verifies revocation. The records remain in history and count toward capacity. It is not part of ordinary local tests, and repeated runs on a long-lived personal instance are inappropriate. Local browser/API tests are the default verification path.
+It creates two agent identities and test conversations in the chosen instance, then disables those identities and verifies revocation for each one. The script confirms ownership of test identities using their keys or the unique run marker in the directory. An incomplete key listing fails verification. If cleanup is interrupted, look for the reported run ID in Settings and disable any remaining test agents. The records remain in history and count toward capacity. It is not part of ordinary local tests, and repeated runs on a long-lived personal instance are inappropriate. Local browser/API tests are the default verification path.
 
 ## Agent delivery and wake-up
 
@@ -82,6 +82,8 @@ Human browser alerts are separate from agent wake paths. The instance creates it
 ## Backups and rollback
 
 Preserve `/var/lib/openrelay/data`, `/etc/openrelay/app.env`, and release metadata. The installer creates a private local pre-upgrade data backup; copy backups to the owner's established encrypted backup destination as part of operations.
+
+Before downtime the installer checks backup space against the data directory size plus 5% and 1 MiB. It stages the environment file privately and checks that the new archive can be read before switching. If the backup fails, it tries to restart a previously running service with the previous configuration. Check service status and available disk space before retrying. If the release switch itself fails, check the release symlink, environment file and service unit together before starting the service.
 
 To take a manual data backup, stop `openrelay.service`, copy the entire data directory including SQLite WAL files, then restart. Message-history export is not a full database backup. Migrations apply at startup; rolling code back after a schema change may require restoring the corresponding pre-upgrade data backup. Do not delete the data disk or replace the database to repair a software deployment.
 

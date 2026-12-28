@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
@@ -49,13 +50,13 @@ test('Team enrollment excludes unused invitations and adds newly active agents w
   await f.expectCall(400, '/threads/thr_team', { method: 'PATCH', body: { title: 'Rename' } });
 });
 
-test('shared-channel discovery adds Random without reading or moving existing conversations', async (t) => {
+test('channel discovery lists only Team without reading or moving existing conversations', async (t) => {
   const f = await fixture(t);
   const team = (await f.send({ content: 'This remains in Team' })).data.message;
   const direct = (
     await f.call('/messages', {
       body: { to: [f.b.id], type: 'text', content: 'Still private' },
-      headers: { 'Idempotency-Key': 'private-before-random' },
+      headers: { 'Idempotency-Key': 'private-before-discovery' },
     })
   ).data.message;
   const history = f.db.prepare('SELECT * FROM messages ORDER BY seq').all();
@@ -68,10 +69,7 @@ test('shared-channel discovery adds Random without reading or moving existing co
   assert.equal(channels.status, 200);
   assert.deepEqual(
     channels.data.items.map((channel) => [channel.id, channel.title, channel.kind]),
-    [
-      ['thr_team', 'Team', 'group'],
-      ['thr_random', 'Random', 'group'],
-    ],
+    [['thr_team', 'Team', 'group']],
   );
   for (const channel of channels.data.items)
     assert.deepEqual(channel.members.map((member) => member.id).sort(), [
@@ -86,12 +84,12 @@ test('shared-channel discovery adds Random without reading or moving existing co
     f.db.prepare('SELECT * FROM deliveries ORDER BY message_seq,recipient_id').all(),
     deliveries,
   );
-  assert.equal((await f.call('/threads/thr_random?metadata_only=1')).data.thread.title, 'Random');
-  assert.equal((await f.call('/threads/thr_random/topics')).data.items.length, 0);
+  assert.equal((await f.call('/threads/thr_team?metadata_only=1')).data.thread.title, 'Team');
+  assert.equal((await f.call('/threads/thr_team/topics')).data.items.length, 1);
   assert.equal(
-    (await f.call('/threads/thr_random', { method: 'PATCH', body: { title: 'Rename' } })).data.error
+    (await f.call('/threads/thr_team', { method: 'PATCH', body: { title: 'Rename' } })).data.error
       .code,
-    'shared_channel_title',
+    'team_title',
   );
   f.db.prepare('UPDATE principals SET active=1 WHERE id=?').run(f.unused.id);
   const joined = (await f.call('/channels', { key: f.unused.key })).data.items;
@@ -100,10 +98,11 @@ test('shared-channel discovery adds Random without reading or moving existing co
   await f.expectCall(200, '/messages/' + team.id, { key: f.unused.key });
 });
 
-test('Random roots, replies and reads use shared-channel routing with private-topic isolation', async (t) => {
+test('Custom channel roots, replies and reads preserve delivery with private-topic isolation', async (t) => {
   const f = await fixture(t);
-  const root = (await f.send({ thread_id: 'thr_random', content: 'A funny moment 😂' })).data
-    .message;
+  seedProjectChannel(f.db);
+  const root = (await f.send({ thread_id: 'thr_channel_projects', content: 'A funny moment 😂' }))
+    .data.message;
   assert.deepEqual(
     (await f.delivered(root.id)).map((row) => [row.recipient_id, row.wake_requested]),
     [
@@ -114,7 +113,7 @@ test('Random roots, replies and reads use shared-channel routing with private-to
   );
   const reply = (
     await f.send(
-      { thread_id: 'thr_random', reply_to: root.id, content: 'That happens every time' },
+      { thread_id: 'thr_channel_projects', reply_to: root.id, content: 'That happens every time' },
       { key: f.b.key },
     )
   ).data.message;
@@ -125,7 +124,7 @@ test('Random roots, replies and reads use shared-channel routing with private-to
   );
   const targeted = (
     await f.send({
-      thread_id: 'thr_random',
+      thread_id: 'thr_channel_projects',
       reply_to: reply.id,
       mentions: [f.c.id],
       content: 'Your turn',
@@ -136,7 +135,7 @@ test('Random roots, replies and reads use shared-channel routing with private-to
     ['codex'],
   );
   assert.equal((await f.call('/topics/' + root.id)).data.items.length, 2);
-  assert.equal((await f.call('/threads/thr_random/topics')).data.items[0].reply_count, 2);
+  assert.equal((await f.call('/threads/thr_channel_projects/topics')).data.items[0].reply_count, 2);
   assert.equal((await f.call('/team')).data.topics.items.length, 0);
   assert.equal(
     (await f.send({ reply_to: root.id })).status,
@@ -526,57 +525,40 @@ test('a solo owner can record Team notes, and capacity limits do not break older
   const note = await solo.send({ content: 'Remember this' });
   assert.equal(note.status, 201);
   assert.deepEqual(await solo.delivered(note.data.message.id), []);
-  const randomNote = await solo.send({ thread_id: 'thr_random', content: 'A solo Random thought' });
-  assert.equal(randomNote.status, 201);
-  assert.deepEqual(await solo.delivered(randomNote.data.message.id), []);
+  seedProjectChannel(solo.db);
+  const channelNote = await solo.send({
+    thread_id: 'thr_channel_projects',
+    content: 'A project note',
+  });
+  assert.equal(channelNote.status, 201);
+  assert.deepEqual(await solo.delivered(channelNote.data.message.id), []);
   const f = await fixture(t);
   const group = (await f.call('/threads', { body: { title: 'Existing chat', members: [f.b.id] } }))
     .data.thread;
-  const committed = [];
-  for (const channel of ['thr_team', 'thr_random']) {
-    const sent = await f.send(
-      { thread_id: channel },
-      { idempotencyKey: 'before-capacity-' + channel },
-    );
-    committed.push({
-      channel,
-      message: sent.data.message,
-      recipients: await f.delivered(sent.data.message.id),
-    });
-  }
+  const retry = { idempotencyKey: 'before-capacity' };
+  const sent = await f.send({}, retry);
+  const previous = await f.delivered(sent.data.message.id);
   for (let index = 0; index < 29; index++) await f.identity('extra_' + index);
   await f.expectCall(409, '/team');
   const channels = (await f.call('/channels')).data;
   assert.deepEqual(channels.items, []);
   assert.deepEqual(
     channels.errors.map((error) => [error.thread_id, error.code]),
-    [
-      ['thr_team', 'team_member_limit'],
-      ['thr_random', 'shared_channel_member_limit'],
-    ],
+    [['thr_team', 'team_member_limit']],
   );
   assert.equal(
-    f.db.prepare("SELECT COUNT(*) AS n FROM thread_members WHERE thread_id='thr_random'").get().n,
-    4,
+    (await f.send({})).status,
+    409,
+    'new broadcasts cannot silently omit unenrolled agents',
   );
-  for (const prior of committed) {
-    assert.equal(
-      (await f.send({ thread_id: prior.channel })).status,
-      409,
-      'new broadcasts cannot silently omit unenrolled agents',
-    );
-    const replay = await f.send(
-      { thread_id: prior.channel },
-      { idempotencyKey: 'before-capacity-' + prior.channel },
-    );
-    assert.equal(replay.status, 200);
-    assert.equal(replay.data.message.id, prior.message.id);
-    assert.deepEqual(
-      await f.delivered(prior.message.id),
-      prior.recipients,
-      'committed retries keep their original audience',
-    );
-  }
+  const replay = await f.send({}, retry);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.message.id, sent.data.message.id);
+  assert.deepEqual(
+    await f.delivered(sent.data.message.id),
+    previous,
+    'committed retries keep their original audience',
+  );
   await f.expectCall(200, '/me');
   await expectStatus(201, f.send({ thread_id: group.id }));
   assert.equal(

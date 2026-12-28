@@ -4,18 +4,12 @@
 // wiring their inputs, mention suggestions and menus. Sending itself is chat-send.js.
 /** @import { Draft, Message, Thread } from '../types.js' */
 /** @import { Chat, ChatState, PaneName } from './chat-state.js' */
+import { hasVisibleText } from '../../scripts/shared/message-text.mjs';
 import { MentionComposer } from '../messages/message-mentions.js';
 import { $, el, icon } from '../shared/dom.js';
 import { paintActivity, personAvatar } from './chat-presence.js';
-import { PANES, PANE_NAMES, customChannel, sharedChannel } from './chat-state.js';
-import {
-  canCompose,
-  hasVisibleText,
-  personName,
-  recipients,
-  selectedThread,
-  title,
-} from './chat-people.js';
+import { PANES, PANE_NAMES, customChannel, TEAM_THREAD_ID } from './chat-state.js';
+import { canCompose, personName, recipients, selectedThread, title } from './chat-people.js';
 import { draft, saveDrafts, switchReplyDraft } from './chat-drafts.js';
 import { actionButton } from './chat-dom.js';
 
@@ -113,7 +107,10 @@ export function chooseReply(chat, message) {
  */
 export function sendable(state, prefix, { value, thread }) {
   return (
-    hasVisibleText(value.text) && canCompose(state, thread) && PANES[prefix].view(state)?.loaded
+    !value.needsReview &&
+    hasVisibleText(value.text) &&
+    canCompose(state, thread) &&
+    PANES[prefix].view(state)?.loaded
   );
 }
 // Changes who a draft notifies, unless its send is under way.
@@ -144,6 +141,7 @@ function chooseTarget(chosen, id, checked) {
 }
 /** @param {PaneName} prefix */
 function clearFeedback(prefix) {
+  delete part(prefix, 'send-note').dataset.delivery;
   part(prefix, 'send-error').hidden = true;
   part(prefix, 'send-result').textContent = '';
 }
@@ -160,7 +158,7 @@ function showDraft({ prefix, key, value }, restore) {
 }
 // Everyone's mark: a small people glyph on a blue tint, in the avatars' square.
 function everyoneMark() {
-  const mark = el('span', 'attention-everyone', undefined, { 'aria-hidden': 'true' });
+  const mark = el('span', { class: 'attention-everyone', 'aria-hidden': 'true' });
   mark.append(
     icon(
       'M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M20 20v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.65a3.5 3.5 0 0 1 0 6.7',
@@ -172,7 +170,7 @@ function everyoneMark() {
 // It describes the box without joining its name, so "Muse" stays the box's label.
 /** @param {ChatState} state @param {string} id @param {number} count */
 function targetMeta(state, id, count) {
-  const meta = el('span', 'attention-meta', undefined, { 'aria-hidden': 'true' });
+  const meta = el('span', { class: 'attention-meta', 'aria-hidden': 'true' });
   if (id === 'all') meta.textContent = count === 1 ? '1 member' : `All ${count} members`;
   else if (state.people.get(id)?.kind === 'agent') {
     meta.classList.add('attention-activity');
@@ -203,7 +201,7 @@ function renderTargets(chat, { prefix, key }, candidates) {
       setTargets(chat, prefix, (chosen) => chooseTarget(chosen, id, check.checked)),
     );
     // Only the name labels the box; a click anywhere else on the row toggles it too.
-    const name = el('label', 'attention-name', label, { for: check.id }),
+    const name = el('label', { class: 'attention-name', for: check.id }, label),
       copy = el('span', 'attention-copy'),
       portrait = id === 'all' ? everyoneMark() : personAvatar(state, id);
     portrait.setAttribute('aria-hidden', 'true');
@@ -267,7 +265,7 @@ function visibility(state, thread) {
     ? 'Participants and workspace viewers can read this'
     : customChannel(thread?.id)
       ? 'Visible to workspace'
-      : sharedChannel(thread?.id)
+      : thread?.id === TEAM_THREAD_ID
         ? 'Visible to ' + title(state, thread)
         : 'Visible to all participants';
 }
@@ -282,16 +280,36 @@ function renderSendControls(state, { prefix, value, thread }, { attention, busy 
     !sendable(state, prefix, { value, thread }) ||
     (!value.attempt && attention.needsRecipient);
   // The label is the button's name; the round button shows it only for Retry send.
-  const label = $('.send-label', button);
-  label.textContent = busy ? 'Sending…' : value.attempt ? 'Retry send' : PANES[prefix].action;
-  button.dataset.state = busy ? 'busy' : value.attempt ? 'retry' : 'ready';
-  part(prefix, 'send-note').textContent =
+  const action = busy ? 'busy' : value.attempt ? 'retry' : 'ready';
+  button.dataset.state = action;
+  $('.send-label', button).textContent = {
+    busy: 'Sending…',
+    retry: 'Retry send',
+    ready: PANES[prefix].action,
+  }[action];
+  const note = part(prefix, 'send-note');
+  note.textContent =
+    (!value.text && note.dataset.delivery) ||
     visibility(state, thread) + (attention.needsRecipient ? ' Choose who to notify.' : '');
 }
 // An uncertain attempt that is not running says so, unless its pending row already does.
 /** @param {ComposerView} view @param {boolean} busy */
 function renderUnconfirmed({ prefix, value }, busy) {
+  if (value.needsReview) {
+    const warning = part(prefix, 'send-error');
+    warning.hidden = false;
+    warning.textContent =
+      'This draft may already have been sent. Check the conversation and edit the text before sending.';
+    return;
+  }
   if (!value.attempt || busy) return;
+  if (value.attempt.identityChanged) {
+    const warning = part(prefix, 'send-error');
+    warning.hidden = false;
+    warning.textContent =
+      'Your sign-in changed. Check the account and conversation before retrying.';
+    return;
+  }
   const preview = /** @type {HTMLElement | null} Rows are HTML elements. */ (
     $(PANES[prefix].list).querySelector('[data-send-key]')
   );
@@ -327,7 +345,7 @@ export function renderComposer(chat, prefix, { restore = false } = {}) {
 function closeAttentionMenu(chat, menu) {
   menu.open = false;
   // The native toggle event is queued; cancel presentation in this input event.
-  chat.motion.stop(menu.querySelector('fieldset'));
+  chat.motion.stop($('fieldset', menu));
 }
 // A composer's mention suggestions, typing, submit and Enter. The mention composer is attached
 // first so its Enter and Tab choose a suggestion before Enter sends.
@@ -339,6 +357,7 @@ function wireComposer(chat, prefix) {
     const value = draft(state, prefix);
     if (value.attempt || state.sending.has(PANES[prefix].key(state))) return;
     value.text = input.value;
+    delete value.needsReview;
     if (!value.text) delete value.expected;
     else if (prefix === 'topic' && !value.expected)
       value.expected = attentionChoice(state, prefix, value).expected;
@@ -393,7 +412,7 @@ export function wireAttentionMenus(chat) {
       }
     });
     menu.addEventListener('toggle', () => {
-      const surface = menu.querySelector('fieldset');
+      const surface = $('fieldset', menu);
       if (menu.open) {
         for (const other of attentionMenus) if (other !== menu) closeAttentionMenu(chat, other);
         chat.motion.surface(surface);

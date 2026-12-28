@@ -202,12 +202,14 @@ export class AgentDetails {
     )
       return;
     void this.detailTask(async (current) => {
-      await api(`/principals/${encodeURIComponent(principal.id)}`, {
+      const { principal: updated } = await api(`/principals/${encodeURIComponent(principal.id)}`, {
         method: 'PATCH',
+        expected: principal.revision,
         data: { active: !principal.active },
       });
       if (!current()) return this.actions.refresh();
       this.patchLocalAgent(principal.id, {
+        revision: updated.revision,
         active: principal.active ? 0 : 1,
         connection_state: principal.active ? 'disabled' : 'not_connected',
       });
@@ -233,10 +235,12 @@ export class AgentDetails {
     void this.detailTask(async (current) => {
       const { principal: updated } = await api(`/principals/${encodeURIComponent(principal.id)}`, {
         method: 'PATCH',
+        expected: principal.revision,
         data: archiving ? { archived: true } : { archived: false, active: true },
       });
       if (!current()) return this.actions.refresh();
       this.patchLocalAgent(principal.id, {
+        revision: updated.revision,
         active: updated.active,
         archived_at: updated.archived_at ?? null,
         connection_state: archiving ? 'disabled' : 'not_connected',
@@ -276,10 +280,14 @@ export class AgentDetails {
     if (!data.name) return this.detailError('Enter an agent name.');
     $('#agent-profile-result').textContent = '';
     void this.detailTask(async (current) => {
-      await api(`/principals/${encodeURIComponent(principal.id)}`, { method: 'PATCH', data });
+      const { principal: updated } = await api(`/principals/${encodeURIComponent(principal.id)}`, {
+        method: 'PATCH',
+        expected: principal.revision,
+        data,
+      });
       if (state.refreshRequest || !current()) void this.actions.refresh();
       if (!current()) return;
-      this.patchLocalAgent(principal.id, data);
+      this.patchLocalAgent(principal.id, { ...data, revision: updated.revision });
       $('#agent-profile-result').textContent = 'Changes saved.';
     });
   }
@@ -307,6 +315,7 @@ export class AgentDetails {
       this.iconPicker.set(null);
       this.resetConnectionUpdate();
     });
+    /** @param {string} sel @param {(event:MouseEvent)=>unknown} fn */
     const on = (sel, fn) => $(sel).addEventListener('click', fn);
     on('#agent-detail-disable', () => this.toggleAccess());
     on('#agent-detail-archive', () => this.toggleArchive());

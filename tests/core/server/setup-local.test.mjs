@@ -6,6 +6,7 @@ import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/prom
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { checkWorkspace } from '../../../scripts/smoke-workspace.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 
 async function setup(t) {
@@ -122,7 +123,15 @@ test('Docker packaging keeps a non-root runtime, healthcheck and safe loopback C
   const dockerignore = await readFile('.dockerignore', 'utf8');
   const compose = await readFile('docker-compose.yml', 'utf8');
   assert.match(dockerfile, /^FROM node:24-slim AS builder/m);
-  assert.match(dockerfile, /^FROM node:24-slim AS runtime/m);
+  assert.match(dockerfile, /^FROM node:24-slim AS runtime-base$/m);
+  assert.match(
+    dockerfile,
+    /^FROM runtime-base AS verified\nADD --chown=node:node openrelay-server\.tar\.gz \.\/$/m,
+  );
+  assert.match(dockerfile, /^FROM runtime-base AS runtime\nCOPY --from=builder /m);
+  assert.ok(
+    dockerfile.lastIndexOf('FROM ') === dockerfile.indexOf('FROM runtime-base AS runtime\n'),
+  );
   assert.match(dockerfile, /^USER node$/m);
   assert.match(dockerfile, /^HEALTHCHECK /m);
   assert.doesNotMatch(dockerfile, /COPY --from=builder.*node_modules/);
@@ -150,6 +159,8 @@ test('startup preserves the original workspace and respects an explicit database
   await new Promise((done) => socket.close(done));
   const base = 'http://127.0.0.1:' + port + '/api/v1';
   const env = { PATH: process.env.PATH, PORT: String(port), SETUP_SECRET: secret };
+  const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+  let owner;
   async function boot(overrides, initialize = false) {
     const child = spawn(process.execPath, [server], { cwd, env: { ...env, ...overrides } });
     const closed = once(child, 'close');
@@ -159,13 +170,8 @@ test('startup preserves the original workspace and respects an explicit database
         closed.then(() => assert.fail('Server exited during startup')),
       ]);
       const { initialized } = await (await fetch(base + '/status')).json();
-      if (initialize) {
-        const response = await fetch(base + '/setup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: 'Owner', setup_secret: secret }),
-        });
-        assert.equal(response.ok, true);
+      if (initialize || initialized) {
+        owner = await checkWorkspace(new URL(base).origin, pkg, initialize ? secret : owner);
       }
       return initialized;
     } finally {
@@ -181,9 +187,45 @@ test('startup preserves the original workspace and respects an explicit database
     { stderr: /Rename AGENTPEERCHAT_DATABASE to OPENRELAY_DATABASE/ },
   );
   assert.equal(await boot({}, true), false);
+  assert.ok(owner.access_key, 'first boot issued a reusable key');
   await rename(fresh, old);
   assert.equal(await boot({}), true);
   await assert.rejects(stat(fresh), { code: 'ENOENT' });
   assert.equal(await boot({ OPENRELAY_DATABASE: fresh }), false);
   assert.equal(await boot({}), true, 'an existing legacy database takes priority when both exist');
+});
+
+test('source builds notice changed inputs and missing browser outputs without Git', async (t) => {
+  const { cwd } = await setup(t);
+  for (const path of ['src', 'public/assets', 'dist/server'])
+    await mkdir(join(cwd, path), { recursive: true });
+  for (const path of ['src/index.ts', 'public/assets/example.js', 'dist/server/worker.mjs'])
+    await writeFile(join(cwd, path), 'original');
+  const fingerprint = new URL('../../../scripts/build/fingerprint.mjs', import.meta.url);
+  const stamp = async () =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import {fingerprint,stamp} from '${fingerprint}';import {writeFileSync} from 'node:fs';writeFileSync(stamp,fingerprint())`,
+      ],
+      { cwd },
+    );
+  const npm = join(cwd, 'npm.mjs');
+  await writeFile(npm, "console.log(process.argv.slice(2).join(' '))");
+  const check = async () =>
+    (
+      await promisify(execFile)(process.execPath, [resolve('scripts/build/ensure-server.mjs')], {
+        cwd,
+        env: { ...process.env, npm_execpath: npm },
+      })
+    ).stdout;
+  await stamp();
+  assert.equal(await check(), '');
+  await writeFile(join(cwd, 'src/index.ts'), 'changed');
+  assert.match(await check(), /run build:server/);
+  await stamp();
+  await rename(join(cwd, 'public/assets/example.js'), join(cwd, 'removed'));
+  assert.match(await check(), /run build:server/);
 });

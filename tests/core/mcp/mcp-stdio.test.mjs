@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { runCli } from '../../helpers/cli.mjs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -154,6 +155,7 @@ test('bounded stdio framing survives bad input and never follows a redirect or r
   let calls = 0;
   const { env, a } = await setup(t, (req, res) => {
     if (req.url === '/api/v1/me') return false;
+    assert.equal(req.headers['x-openrelay-expected-principal'], a.id);
     calls++;
     res.writeHead(307, { Location: '/private' }).end('secret');
     return true;
@@ -182,4 +184,39 @@ test('bounded stdio framing survives bad input and never follows a redirect or r
   );
   assert.equal(rows[2].id, 'send');
   assert.doesNotMatch(result.stdout, /secret|fixture-conversations/);
+});
+
+test('a selected profile rejects another token before sending a message', async (t) => {
+  let requests = 0;
+  const { a, b, env } = await setup(t, () => {
+    requests++;
+  });
+  const send = await runCli(['send', 'thr_team', 'Draft', '--profile', a.id], 'cli/openrelay.mjs', {
+    ...env,
+    OPENRELAY_TOKEN: b.key,
+  });
+  assert.equal(send.code, 1);
+  assert.match(send.stderr, /conflict/);
+  assert.ok(!send.stderr.includes(b.key));
+  assert.equal(requests, 0);
+});
+
+test('an idless tool call is diagnosed on stderr and never executed', async (t) => {
+  let calls = 0;
+  const { a, env } = await setup(t, (req) => {
+    if (req.url === '/mcp') calls++;
+  });
+  const request = JSON.stringify({
+    jsonrpc: '2.0',
+    method: 'tools/call',
+    params: {
+      name: 'send_message',
+      arguments: { thread_id: 'thr_team', content: 'Private text', idempotency_key: 'once' },
+    },
+  });
+  const result = await run(env, ['--profile', a.id], request);
+  assert.equal(result.stdout, '');
+  assert.equal(JSON.parse(result.stderr).code, 'mcp_tool_missing_id');
+  assert.ok(!result.stderr.includes('Private text'));
+  assert.equal(calls, 0);
 });

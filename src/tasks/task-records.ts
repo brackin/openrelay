@@ -1,4 +1,5 @@
 // Durable task records: rows and snapshots, field values, access, permissions and how a task is shown.
+import { statuses } from './task-schemas';
 import type { Env, Principal } from '../types';
 import { fail, hash } from '../security';
 import { findThread, memberOf, isMember } from '../conversations/conversation-access';
@@ -20,7 +21,6 @@ import {
   type Row,
 } from '../db';
 
-export const statuses = ['open', 'accepted', 'blocked', 'done'] as const;
 // Rows and older snapshots can hold retired columns. Reads select only these fields, in this
 // order (the order of every task response), and saved snapshots are narrowed to them.
 // workspace_tasks.page_id and section_id are such columns, kept from the removed Wiki (0036): they

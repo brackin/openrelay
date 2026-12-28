@@ -185,6 +185,20 @@ test('missing probe support and corrupt local state are explicit instead of bein
   assert.ok(report.checks.find((c) => c.id === 'mailbox' && c.status === 'warn'));
   assert.ok(!JSON.stringify(report).includes('secret-local-state'));
 });
+test('doctor presents only a valid packaged server revision', async () => {
+  const valid = 'ab'.repeat(32);
+  for (const revision of [valid, undefined, 'private path', [valid], valid.slice(1)]) {
+    const settings = options();
+    const report = await doctor({
+      ...settings,
+      request: async (target) =>
+        target.path === '/status' ? { version: '0.2.1', revision } : settings.request(target),
+    });
+    assert.equal(report.server.version, '0.2.1');
+    assert.equal(report.server.revision, revision === valid ? valid : undefined);
+  }
+});
+
 test('an old active executable is distinguished from a newer server', async () => {
   const report = await doctor(
     options({

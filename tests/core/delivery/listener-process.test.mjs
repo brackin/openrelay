@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, mkdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { onboard } from '../../../scripts/commands/onboarding.mjs';
 import { automation } from '../../../scripts/listener/automation.mjs';
@@ -207,5 +209,52 @@ test(
         return e.code === 'ESRCH';
       }
     });
+  },
+);
+
+test(
+  'stopping a listener process group also stops its detached runner',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'relay-runner-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const descendant = `
+      const fs = require('node:fs');
+      process.on('SIGTERM', () => {});
+      fs.writeFileSync('start', String(process.pid));
+      setTimeout(() => fs.writeFileSync('escaped', 'still running'), 10000);`;
+    const runner = `
+      const fs = require('node:fs');
+      process.on('SIGTERM', () => {
+        fs.writeFileSync('stop', 'terminated');
+        process.exit(0);
+      });
+      require('node:child_process').spawn(process.execPath,
+        ['-e', ${JSON.stringify(descendant)}], { stdio: 'ignore' });`;
+    const entry = new URL('../../../scripts/listener/context.mjs', import.meta.url);
+    const script = `import {processRun} from '${entry}';try{await processRun([process.execPath,'-e',${JSON.stringify(runner)}],{timeout:15000})}catch{}`;
+    const parent = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: dir,
+      stdio: 'ignore',
+      detached: true,
+    });
+    const closed = once(parent, 'exit');
+    t.after(() => parent.kill('SIGTERM'));
+    await until(() => stat(join(dir, 'start')).catch(() => false));
+    process.kill(-parent.pid, 'SIGTERM');
+    const [, signal] = await closed;
+    assert.equal(signal, 'SIGTERM');
+    assert.equal(await readFile(join(dir, 'stop'), 'utf8'), 'terminated');
+    const pid = Number(await readFile(join(dir, 'start'), 'utf8'));
+    assert.ok(pid > 0);
+    await until(() => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (error) {
+        return error.code === 'ESRCH';
+      }
+    });
+    await assert.rejects(stat(join(dir, 'escaped')), { code: 'ENOENT' });
   },
 );

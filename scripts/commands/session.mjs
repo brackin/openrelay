@@ -1,10 +1,48 @@
 // @ts-check
 // Resolve one invocation only after help/version handling. Never load a saved credential for connect.
+import { createHash } from 'node:crypto';
 import { requestJSON, instanceAddress } from '../shared/transport.mjs';
 import { connectionInput, readProfile } from '../shared/private-profile.mjs';
 import { pagedReads } from './help.mjs';
 import { jsonObject } from './input.mjs';
 import { route } from '../shared/routes.mjs';
+/**
+ * @import { Target } from '../shared/routes.mjs'
+ * @typedef {{ query?: string, body?: unknown, send?: boolean, key?: string, signal?: AbortSignal }} Options
+ */
+
+/** A job identifies one operation, so a changed body under the same key conflicts.
+ * A turn can contain several operations and its fallback key includes the body.
+ * @param {Target} target @param {Options} options @param {NodeJS.ProcessEnv} env */
+function operationKey({ method, path }, { key, body }, env) {
+  const explicit = key ?? env.OPENRELAY_IDEMPOTENCY_KEY;
+  if (explicit !== undefined) return explicit;
+  const operation = env.OPENRELAY_OPERATION_ID;
+  const intent = operation ?? env.OPENRELAY_TURN;
+  if (!intent) return undefined;
+  return createHash('sha256')
+    .update(JSON.stringify([intent, method, path, operation === undefined ? body : null]))
+    .digest('hex');
+}
+
+/** @param {Target} target @param {Options} options
+ * @param {{env: NodeJS.ProcessEnv, principal?: string}} connection */
+function requestOptions(target, options, { env, principal }) {
+  const { method } = target;
+  const { send, body, signal } = options;
+  const idempotencyKey = operationKey(target, options, env);
+  /** @type {Record<string, string>} */
+  const headers = {};
+  if (principal) headers['X-OpenRelay-Expected-Principal'] = principal;
+  if (env.OPENRELAY_TURN) headers['X-OpenRelay-Turn'] = env.OPENRELAY_TURN;
+  if (env.OPENRELAY_RECEIVER) headers['X-OpenRelay-Receiver'] = env.OPENRELAY_RECEIVER;
+  if (method !== 'GET') {
+    if (env.OPENRELAY_EXPECTED_VERSION) headers['If-Match'] = env.OPENRELAY_EXPECTED_VERSION;
+    if (!send && idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  }
+  return { headers, method, send, body, signal, idempotencyKey };
+}
+
 /** The connection that connect reads from stdin: a JSON object with every credential. */
 async function readConnection() {
   const value = await connectionInput('connect');
@@ -30,11 +68,16 @@ async function profileFor(command) {
   return profile;
 }
 
+/** @param {unknown} page */
+const compactEnvelope = (page) => (jsonObject(page) ? page : {});
+
 // A server ignoring compact=1 would print full rosters and retry keys. Reject the
 // page before it can reach stdout or advance a saved reaction cursor.
+/** @param {unknown} page */
 function checkCompactPage(page) {
-  const { topics = page, thread = {} } = page ?? {};
-  const { items, root, followers } = topics ?? {};
+  const { topics = page, thread = {} } = compactEnvelope(page);
+  const { items, root, followers } = compactEnvelope(topics);
+  /** @param {unknown} item */
   const valid = (item) =>
     jsonObject(item) &&
     (typeof item.sender_name === 'string' || item.sender_name === null) &&
@@ -43,6 +86,7 @@ function checkCompactPage(page) {
     !Array.isArray(items) ||
     !items.every(valid) ||
     (root && !valid(root)) ||
+    !jsonObject(thread) ||
     [thread.members, thread.participants, followers].some(Boolean)
   )
     throw new Error(
@@ -50,9 +94,11 @@ function checkCompactPage(page) {
     );
 }
 // Older servers can ignore compact=1 and return the latest message bodies instead.
+/** @param {unknown} page */
 function checkBriefChats(page) {
   if (
-    !Array.isArray(page?.items) ||
+    !jsonObject(page) ||
+    !Array.isArray(page.items) ||
     page.items.some(
       (chat) => !Array.isArray(chat?.members) || 'last_message' in chat || 'participants' in chat,
     )
@@ -80,6 +126,22 @@ function checkSavedAddress(config, instance) {
     );
 }
 
+/** @param {string} command @param {Options} options @param {unknown} data */
+function checkResult(command, options, data) {
+  if (options.send && !options.key && !process.stdin.isTTY)
+    console.warn(
+      JSON.stringify({
+        code: 'send_without_operation_id',
+        hint: 'Reuse OPENRELAY_OPERATION_ID across retries of one job.',
+      }),
+    );
+  if (
+    (command === 'start' || pagedReads.includes(command)) &&
+    new URLSearchParams(options.query).get('compact') === '1'
+  )
+    (command === 'chats' ? checkBriefChats : checkCompactPage)(data);
+}
+
 /** @typedef {(session: Session) => Promise<unknown>} Command */
 /** @typedef {Awaited<ReturnType<typeof openSession>>} Session */
 /** @param {string} command @param {string[]} args @param {string} entry */
@@ -89,7 +151,6 @@ export async function openSession(command, args, entry) {
   const instance = rawInstance.replace(/\/$/, ''),
     base = instance + '/api/v1';
   const token = process.env.OPENRELAY_TOKEN || config.token;
-  const checkPage = command === 'chats' ? checkBriefChats : checkCompactPage;
   // doctor reports a missing connection itself, and web needs no key.
   if (command !== 'doctor' && !(rawInstance && (token || command === 'web')))
     throw new Error(
@@ -98,26 +159,18 @@ export async function openSession(command, args, entry) {
         : 'No saved Agent connection is selected. Reuse your private OPENRELAY_CONFIG or --profile, or join once with the instance invitation.',
     );
 
-  /**
-   * Calls one operation of the instance. `send` marks a keyed message or Task write.
-   * @param {import('../shared/routes.mjs').Target} target
-   * @param {{ query?: string, body?: unknown, send?: boolean, key?: string, signal?: AbortSignal }} [options]
-   */
-  async function request({ method, path }, { query = '', body, send = false, key, signal } = {}) {
+  /** @param {Target} target @param {Options} [options] */
+  async function request(target, options = {}) {
     checkSavedAddress(config, instance);
-    const data = await requestJSON(base + path + query, {
-      method,
-      token,
-      body,
-      send,
-      signal,
-      idempotencyKey: key ?? process.env.OPENRELAY_IDEMPOTENCY_KEY,
+    const prepared = requestOptions(target, options, {
+      env: process.env,
+      principal: profileIdentity()?.principal.id,
     });
-    if (
-      (command === 'start' || pagedReads.includes(command)) &&
-      new URLSearchParams(query).get('compact') === '1'
-    )
-      checkPage(data);
+    const data = await requestJSON(base + target.path + (options.query ?? ''), {
+      ...prepared,
+      token,
+    });
+    checkResult(command, { ...options, key: prepared.idempotencyKey }, data);
     return data;
   }
   /**
@@ -161,7 +214,8 @@ export async function openSession(command, args, entry) {
     },
   };
 }
-/** @param {Session} session @param {string} invalid */
+/** @param {Session} session @param {string} invalid
+ * @returns {Promise<{id:string,name:string,active?:number|boolean}[]>} */
 export async function directory({ request }, invalid) {
   const data = await request(route('list_principals'));
   if (!Array.isArray(data.items)) throw new Error(invalid);
@@ -191,6 +245,7 @@ export async function pages({ request }, target, query = '') {
     after = data.next_cursor;
   }
 }
+/** @param {string} entry */
 function clientContext(entry) {
   return {
     executable: process.env.OPENRELAY_EXECUTABLE || process.argv[1],

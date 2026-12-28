@@ -41,14 +41,21 @@ test('location guidance allows remote HTTPS and catches loopback even over HTTPS
 test('the Team prompt survives a solo post, dismisses locally, and the empty DM action still connects', async (t) => {
   const { page, base, key, api } = await workspace(t);
   assert.equal(await page.isVisible('#message-empty'), false);
+  assert.equal(await page.isVisible('.agent-network'), true);
+  assert.equal(await page.getAttribute('#new-dm', 'title'), 'Connect an agent');
   await page.fill('#main-message', 'My first message');
   await page.press('#main-message', 'Enter');
   await page.waitForFunction(
     () => document.querySelector('#main-send-result').textContent === 'Message sent.',
   );
+  assert.match(await page.locator('#main-send-note').textContent(), /No other active recipients/);
+  await checkSoloTranscript(page);
+  await page.setViewportSize({ width: 320, height: 568 });
   await page.reload();
   await page.locator('#messages').getByText('My first message', { exact: true }).first().waitFor();
+  await checkSoloTranscript(page);
   await page.click('#first-agent-dismiss');
+  await page.setViewportSize({ width: 1280, height: 900 });
   await page.reload();
   await waitForAppIdle(page);
   assert.equal(await page.isVisible('#first-agent'), false);
@@ -77,6 +84,20 @@ test('the Team prompt survives a solo post, dismisses locally, and the empty DM 
   }
   assert.equal((await api('/agents/receiving', key)).items.length, 0);
 });
+
+async function checkSoloTranscript(page) {
+  await page.locator('#first-agent-connect').waitFor();
+  assert.equal(await page.isVisible('.agent-network'), false);
+  const pane = await page.locator('#message-scroll').boundingBox();
+  const last = await page.locator('#messages .topic-entry').last().boundingBox();
+  const gap = pane.y + pane.height - last.y - last.height;
+  assert.ok(gap >= 0 && gap <= 24, 'a solo message rests on the composer');
+  for (const id of ['#first-agent-connect', '#first-agent-dismiss']) {
+    const action = await page.locator(id).boundingBox();
+    assert.ok(action.height >= 44 && action.y >= pane.y && action.y + action.height <= last.y);
+    assert.ok(action.x >= pane.x && action.x + action.width <= pane.x + pane.width);
+  }
+}
 
 async function acceptInvite(api, code) {
   const token = 'agt_' + crypto.randomUUID().replaceAll('-', '');
@@ -303,6 +324,7 @@ test('owner resumes the same invitation and sees a verified first reply only aft
   await page.goto(base + '/');
   await page.locator(`#dm-person option[value="${items[0].id}"]`).waitFor({ state: 'attached' });
   assert.equal(await page.isVisible('#first-agent'), false);
+  assert.equal(await page.getAttribute('#new-dm', 'title'), 'New direct message');
   await page.click('#new-dm');
   assert.equal(await page.isVisible('#new-dm-form'), true);
 });

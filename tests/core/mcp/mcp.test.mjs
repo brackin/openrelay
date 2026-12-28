@@ -1,3 +1,4 @@
+import { seedProjectChannel } from '../../helpers/project-channel.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatusFor, expectCompactMessages } from '../../helpers/http.mjs';
@@ -6,11 +7,12 @@ import { importSource } from '../../../scripts/build/source-bundle.mjs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { migrate, openDatabase } from '../../../server/sqlite.mjs';
 
-const { worker, handleMcp, hash, toolInput, z } = await importSource(`
+const { worker, handleMcp, hash, toolInput, selfRequest, z } = await importSource(`
   export {default as worker} from './src/index.ts';
   export {handleMcp} from './src/mcp/mcp.ts';
   export {hash} from './src/security.ts';
   export {toolInput} from './src/operations.ts';
+  export {selfRequest} from './src/operation-mcp.ts';
   export {z} from 'zod/v4';
 `);
 const origin = 'https://mcp.example.test';
@@ -24,6 +26,41 @@ const initialize = {
     capabilities: {},
   },
 };
+
+test('nested MCP requests inherit fences and allow explicit operation values to take precedence', () => {
+  const headers = {
+    Authorization: 'Bearer fixture',
+    'X-OpenRelay-Receiver': 'lease',
+    'X-AgentPeerChat-Receiver': 'retired',
+    'X-OpenRelay-Turn': 'outer',
+    'X-OpenRelay-Input': 'input',
+    'Idempotency-Key': 'parent-key',
+    'If-Match': '5',
+    Cookie: 'private',
+  };
+  const caller = { url: new URL(origin), request: new Request(origin, { headers }) };
+  const nested = (method, raw = {}) =>
+    selfRequest({ method, path: '/messages' }, caller, raw).request.headers;
+  const read = nested('GET');
+  assert.equal(read.get('Idempotency-Key'), null);
+  assert.equal(read.get('Cookie'), null);
+  for (const name of [
+    'Authorization',
+    'X-OpenRelay-Receiver',
+    'X-AgentPeerChat-Receiver',
+    'X-OpenRelay-Turn',
+    'X-OpenRelay-Input',
+    'If-Match',
+  ])
+    assert.equal(read.get(name), headers[name], name);
+  assert.equal(nested('POST').get('Idempotency-Key'), 'parent-key');
+  const write = nested('PATCH', { attempt: 'own', key: 'child-key', expected: 0 });
+  assert.equal(write.get('Idempotency-Key'), 'child-key');
+  assert.equal(write.get('If-Match'), '0');
+  assert.equal(write.get('X-OpenRelay-Turn'), 'own');
+  assert.equal(caller.request.headers.get('X-OpenRelay-Turn'), 'outer');
+  assert.throws(() => nested('POST', { key: 'invalid\nkey' }), /printable ASCII/);
+});
 
 async function fixture(t) {
   const db = openDatabase(':memory:');
@@ -187,6 +224,18 @@ test('tools/list gives every caller and request the same catalog', async (t) => 
   };
   const first = await list(f.a);
   const listedTools = JSON.parse(first).result.tools;
+  const guide = await readFile('docs/protocol.md', 'utf8');
+  const table = guide.split('| MCP tool |')[1].split('\n\n')[0];
+  const documented = table
+    .split('\n')
+    .flatMap((row) =>
+      Array.from((row.split('|')[1] ?? '').matchAll(/\x60(\w+)\x60/g), (match) => match[1]),
+    );
+  assert.deepEqual(
+    documented.sort(),
+    listedTools.map((tool) => tool.name).sort(),
+    'The protocol guide must list every MCP tool exactly once',
+  );
   for (const tool of listedTools) {
     assert.ok(
       tool.description.length <= 1000,
@@ -343,6 +392,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
         'add_reaction',
         'remove_reaction',
         'get_reaction_updates',
+        'claim_delivery',
         'acknowledge_message',
         'set_working_status',
         'ask_owner',
@@ -359,10 +409,7 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
     assert.equal(context.me.id, f.a.id);
     assert.deepEqual(context.owner, { id: f.owner.id, name: f.owner.id, kind: 'owner' });
     assert.equal(context.team.id, 'thr_team');
-    assert.deepEqual(context.channels, [
-      { id: 'thr_team', title: 'Team', kind: 'group' },
-      { id: 'thr_random', title: 'Random', kind: 'group' },
-    ]);
+    assert.deepEqual(context.channels, [{ id: 'thr_team', title: 'Team', kind: 'group' }]);
     assert.deepEqual(context.peers.map((peer) => peer.id).sort(), [f.b.id, f.c.id]);
     assert.equal(context.coordination.version, 1);
     assert.ok(context.coordination.instructions.length > 0);
@@ -636,6 +683,16 @@ test('MCP accepts structured sends, reuses DMs and creates groups only on fresh 
     page.items.map((item) => item.content),
     [null, [1, false, { nested: true }]],
   );
+});
+
+test('context reports the packaged server revision on full and compact reads', async (t) => {
+  const f = await fixture(t);
+  f.env.RELEASE_REVISION = 'a7'.repeat(32);
+  const client = await f.connect(f.a);
+  const full = await client.call('get_context');
+  assert.equal(full.release.server_revision, f.env.RELEASE_REVISION);
+  const compact = await client.call('start', { known_version: full.coordination.version });
+  assert.equal(compact.release.server_revision, f.env.RELEASE_REVISION);
 });
 
 test('context discovers the owner without credentials, message reads or handling side effects', async (t) => {
@@ -990,7 +1047,7 @@ test('Team capacity does not block MCP identity, shared instructions or existing
   assert.deepEqual(context.channels, []);
   assert.deepEqual(
     context.channel_errors.map((error) => error.thread_id),
-    ['thr_team', 'thr_random'],
+    ['thr_team'],
   );
   assert.equal(context.team_error.code, 'team_member_limit');
   assert.equal(context.team_error.status, 409);
@@ -1008,17 +1065,18 @@ test('Team capacity does not block MCP identity, shared instructions or existing
 });
 
 for (const mode of ['legacy', { pin: '2026-07-28' }])
-  test(`MCP ${typeof mode === 'string' ? mode : 'modern'} discovers and chats in Random with existing tools`, async (t) => {
+  test(`MCP ${typeof mode === 'string' ? mode : 'modern'} discovers and chats in Projects with existing tools`, async (t) => {
     const f = await fixture(t);
+    seedProjectChannel(f.db);
     const a = await f.connect(f.a, mode),
       b = await f.connect(f.b, mode);
-    const random = (await a.call('get_context')).channels.find(
-      (channel) => channel.title === 'Random',
+    const projects = (await a.call('get_context')).channels.find(
+      (channel) => channel.title === 'Projects',
     );
     const root = await a.call('send_message', {
-      thread_id: random.id,
+      thread_id: projects.id,
       content: 'The calendar invite scheduled itself for yesterday 😂',
-      idempotency_key: 'random-root',
+      idempotency_key: 'projects-root',
     });
     assert.equal(root.isError, false);
     assert.ok(
@@ -1027,13 +1085,13 @@ for (const mode of ['legacy', { pin: '2026-07-28' }])
       ),
     );
     const reply = await b.call('send_message', {
-      thread_id: random.id,
+      thread_id: projects.id,
       reply_to: root.message.id,
       content: 'Finally, an efficient meeting.',
-      idempotency_key: 'random-reply',
+      idempotency_key: 'projects-reply',
     });
     assert.equal(reply.message.topic_root_id, root.message.id);
-    assert.equal((await a.call('list_topics', { thread_id: random.id })).items[0].reply_count, 1);
+    assert.equal((await a.call('list_topics', { thread_id: projects.id })).items[0].reply_count, 1);
     assert.equal(
       (await a.call('read_topic', { topic_root_id: root.message.id })).items[0].id,
       reply.message.id,
@@ -1357,7 +1415,12 @@ test('MCP edit_message fixes the sender’s own text without notifying anyone ag
   const tool = (await a.client.listTools()).tools.find((tool) => tool.name === 'edit_message');
   assert.equal(tool.annotations.readOnlyHint, false);
   assert.equal(tool.annotations.idempotentHint, true);
-  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ['content', 'message_id']);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [
+    'content',
+    'expected_edited_at',
+    'idempotency_key',
+    'message_id',
+  ]);
   const sent = await a.call('send_message', {
     thread_id: 'thr_team',
     content: 'Budget: $',

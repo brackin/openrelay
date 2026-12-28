@@ -2,6 +2,8 @@
 // Settings → Workspace and connection diagnostics. The Settings session owns identity.
 import { createAppExperience } from '../shared/pwa.js';
 import { disableControls, renderRows, tree } from './settings-content.js';
+import { issueCredential, restoreRequests } from './credential-requests.js';
+import { exportHistory } from './history-export.js';
 import { ReceivingPage } from './receiving-status.js';
 import { toast, openModal, field, closeModal, showSecret } from '../shared/modal.js';
 import { $, el, button, returnFocus } from '../shared/dom.js';
@@ -66,7 +68,11 @@ function edit(person) {
 function toggle(person) {
   if (person.active && !confirm(`Disable ${person.name} and revoke its access keys?`)) return;
   void attempt(async () => {
-    await api(`/principals/${person.id}`, { method: 'PATCH', data: { active: !person.active } });
+    await api(`/principals/${person.id}`, {
+      method: 'PATCH',
+      expected: person.revision,
+      data: { active: !person.active },
+    });
     await refreshAfterSave();
     // A disabled person's card is hidden unless the page is set to show them.
     returnFocus($(`[data-person="${CSS.escape(person.id)}"] summary`), $('#show-disabled'));
@@ -106,6 +112,7 @@ function leaveWorkspace() {
 export function reset() {
   leaveWorkspace();
   view = null;
+  restoreRequests();
   startingThread = false;
   receivingPage.reset();
   renderAccount(state.me);
@@ -215,36 +222,66 @@ export function showAgentKeys(agent) {
   if (isOwner()) resetKeys(agent);
 }
 // Refreshes triggered by a write supersede older background reads.
-/** @param {string} path @param {() => boolean} enabled @param {(items: any[]) => void} render */
+/** @param {string} path @param {() => boolean} enabled
+ * @param {(items: any[], more?: HTMLElement) => void} render */
 function listLoader(path, enabled, render) {
   let latest = 0;
   return async () => {
     if (view !== 'access' || !enabled()) return;
     const request = ++latest,
       page = navigation;
-    const { items } = await api(path);
-    if (request === latest && page === navigation) render(items);
+    const principal = path === '/tokens' ? filter?.id : undefined;
+    const query = new URLSearchParams();
+    if (principal) query.set('principal_id', principal);
+    const results = new Map();
+    async function load() {
+      const { items, next_cursor } = await api(path + (query.size ? '?' + query : ''));
+      if (
+        request !== latest ||
+        page !== navigation ||
+        view !== 'access' ||
+        (path === '/tokens' && filter?.id !== principal)
+      )
+        return;
+      for (const item of items) results.set(item.id, item);
+      const more = next_cursor
+        ? button('Show more', 'button secondary', () => {
+            if (!more) return;
+            more.disabled = true;
+            query.set('cursor', next_cursor);
+            return attempt(load).finally(() => {
+              more.disabled = false;
+            });
+          })
+        : undefined;
+      render([...results.values()], more);
+    }
+    await load();
   };
 }
 const loadKeys = listLoader(
   '/tokens',
   () => !!state.me && keys.open,
-  (tokens) => {
+  (tokens, more) => {
     const visible = filter ? tokens.filter((token) => token.principal_id === filter?.id) : tokens;
     $('button#create-key').disabled =
       !!filter && !principals.some((p) => p.active && p.id === filter?.id);
     renderRows(
       $('#token-list'),
       visible.length
-        ? visible.map(tokenRow)
-        : [tree(el('tr'), el('td', '', 'No keys to show.', { colspan: '4' }))],
+        ? [
+            ...visible.map(tokenRow),
+            ...(more ? [tree(el('tr'), tree(el('td', { colspan: '4' }, ''), more))] : []),
+          ]
+        : [tree(el('tr'), el('td', { colspan: '4' }, 'No keys to show.'))],
     );
   },
 );
-const loadInvites = listLoader('/invites', isOwner, (invites) => {
+const loadInvites = listLoader('/invites', isOwner, (invites, more) => {
   renderRows($('#invite-list'), [
     ...(invites.length ? [el('h3', '', 'Invitations')] : []),
     ...invites.map(inviteRow),
+    ...(more ? [more] : []),
   ]);
 });
 
@@ -255,27 +292,29 @@ function createKey() {
     'Create an access key',
     'Create a replacement or a key for another client.',
     async (data, current) => {
-      const epoch = state.epoch,
-        result = await api('/tokens', {
-          method: 'POST',
-          data: { principal_id: data.get('principal'), label: data.get('label') },
-        });
+      const epoch = state.epoch;
+      const principal_id = data.get('principal'),
+        label = data.get('label');
+      if (typeof principal_id !== 'string' || typeof label !== 'string')
+        throw new Error('Choose an identity and enter a label.');
+      const secret = await issueCredential('/tokens', { principal_id, label }).finally(() => {
+        if (epoch === state.epoch) void attempt(loadKeys);
+      });
       if (epoch !== state.epoch || !state.me) return;
       if (current())
         await showSecret({
           title: 'Save your new key',
           description: 'This key is shown only once.',
           label: 'Access key',
-          value: result.token.token,
+          value: secret,
         });
       else toast('Key created. Revoke the unused key in Workspace.');
-      if (epoch === state.epoch) await attempt(loadKeys);
     },
   );
   field(
     'Key label',
     'label',
-    el('input', '', undefined, { placeholder: 'e.g. Laptop / nightly worker', maxlength: '80' }),
+    el('input', { placeholder: 'e.g. Laptop / nightly worker', maxlength: '80' }),
   );
   const select = field('Identity', 'principal', el('select'));
   select.append(
@@ -291,50 +330,18 @@ function createKey() {
 async function inviteHuman() {
   const epoch = state.epoch,
     page = navigation;
-  const { invite } = await api('/invites', { method: 'POST', data: {} });
+  const code = await issueCredential('/invites', {}).finally(() => {
+    if (epoch === state.epoch) void attempt(loadInvites);
+  });
   if (epoch !== state.epoch) return;
   if (page === navigation && !$('dialog#modal').open)
     await showSecret({
       title: 'Invite someone in',
       description: 'Send this private link to a person you trust. Valid for 24 hours, once.',
       label: 'Invitation link',
-      value: `${location.origin}/#invite=${invite.code}`,
+      value: `${location.origin}/#invite=${code}`,
     });
   else toast('Invitation created. Revoke the unused invitation in Workspace.');
-  if (epoch === state.epoch) await loadInvites();
-}
-/** Reads every page of a list. @param {string} path */
-async function allPages(path) {
-  const items = [];
-  let cursor = '0',
-    last;
-  do {
-    last = await api(`${path}?after=${cursor}&limit=100`);
-    items.push(...last.items);
-    cursor = last.next_cursor;
-  } while (last.has_more);
-  return items;
-}
-
-async function exportHistory() {
-  const epoch = state.epoch,
-    directory = principals;
-  const [messages, threads] = await Promise.all([allPages('/export'), allPages('/threads')]);
-  if (epoch !== state.epoch || !state.me) return;
-  const history = {
-    instance: location.origin,
-    exported_at: new Date().toISOString(),
-    principals: directory,
-    threads,
-    messages,
-  };
-  const blob = new Blob([JSON.stringify(history, null, 2)], { type: 'application/json' });
-  const link = el('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = `openrelay-${new Date().toISOString().slice(0, 10)}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  toast('Message history exported.');
 }
 /** @param {string} selector @param {() => Promise<void>} work */
 function singleClick(selector, work) {

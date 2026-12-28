@@ -1,7 +1,7 @@
 import { row, open, feed, refresh, untilFeed, holdMarkRead } from '../../helpers/inbox.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
+import { projectChannelFixture as fixture } from '../../helpers/chat-browser.mjs';
 import { waitForAppIdle, dispatchOnline } from '../../helpers/native-browser.mjs';
 import { assertNoHorizontalOverflow } from '../../helpers/browser.mjs';
 
@@ -24,7 +24,7 @@ test(
     const excluded = await f.send(f.muse, 'Only another agent needs this', {
       mentions: [f.grok.principal.id],
     });
-    await page.locator('#main-message').fill('Keep this Random draft');
+    await page.locator('#main-message').fill('Keep this Projects draft');
     await refresh(page, 3);
     await open(page);
     await row(page, reply).waitFor();
@@ -48,11 +48,11 @@ test(
     assert.equal(await page.locator('#topic-root .message').getAttribute('data-message'), root.id);
     assert.equal(await page.locator('#inbox-panel').isHidden(), true);
     await untilFeed(f, (data) => data.items.find((item) => item.id === reply.id)?.read_at);
-    await page.locator('#random-link').click();
+    await page.locator('#custom-channels [data-id="thr_channel_projects"]').click();
     await page.waitForFunction(
-      () => document.querySelector('#thread-title').textContent === 'Random',
+      () => document.querySelector('#thread-title').textContent === 'Projects',
     );
-    assert.equal(await page.locator('#main-message').inputValue(), 'Keep this Random draft');
+    assert.equal(await page.locator('#main-message').inputValue(), 'Keep this Projects draft');
     await open(page);
     await row(page, dm).click();
     await page.locator(`#messages .message[data-message="${dm.id}"]`).waitFor();

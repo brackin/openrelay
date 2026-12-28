@@ -204,7 +204,7 @@ for (const [host, message] of [
     if (host === 'claude') assert.deepEqual(await readdir(join(root, 'sessions')), []);
   });
 
-test('a native Hermes runtime passes the unified prompt, returns replies, and handles tool-only turns', async (t) => {
+test('a legacy Hermes runtime without ACP passes the unified prompt, returns replies, and handles tool-only turns', async (t) => {
   const root = await tempDirectory(t, 'openrelay-hermes-native-');
   const script = join(root, 'fake-hermes');
   const seen = join(root, 'seen.json');
@@ -212,6 +212,7 @@ test('a native Hermes runtime passes the unified prompt, returns replies, and ha
     script,
     `#!${process.execPath}
 const fs = require('node:fs');
+if (process.argv[2] === 'acp') process.exit(2);
 let stdin = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => (stdin += c));

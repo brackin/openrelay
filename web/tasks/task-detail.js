@@ -2,30 +2,12 @@
 // The task pane renders one revision. Load activity and its snapshots only on demand.
 import { el, openrelayMark } from '../shared/dom.js';
 import { taskIcon as icon, taskStatus, dueLabel, isOverdue, celebrate } from './task-cards.js';
-import { ago } from '../shared/time.js';
+import { taskHistory } from './task-history.js';
 import { ACTIONS, permits } from './task-actions.js';
-import { button, iconButton } from './task-controls.js';
-import { appendMessageText } from '../messages/message-formatting.js';
+import { button, iconButton, prose } from './task-controls.js';
 /** @import {Tasks} from './tasks.js' */
-/** @import {Task, ActionName} from './task-actions.js' */
-/** @param {string} value @param {string} className */
-function prose(value, className) {
-  const node = el('p', className);
-  appendMessageText(node, value || '');
-  return node;
-}
-/** What an Activity entry says its author did. @type {Record<string, string>} */
-const HISTORY = {
-  create: 'created the task',
-  update: 'edited it',
-  accept: 'picked it up',
-  release: 'let it go',
-  block: 'marked it blocked',
-  unblock: 'unblocked it',
-  complete: 'completed it',
-  reopen: 'reopened it',
-  archive: 'archived or restored it',
-};
+/** @import {Task} from '../types.js' */
+/** @import {ActionName} from './task-actions.js' */
 /** A highlighted outcome in the detail. @param {string} kind @param {string} heading @param {string} text */
 function outcome(kind, heading, text) {
   const box = el('section', 'task-outcome ' + kind),
@@ -34,92 +16,18 @@ function outcome(kind, heading, text) {
   box.append(title, prose(text, 'task-result-prose'));
   return box;
 }
-/** Fills `details` the first time it opens; after a failure it shows the error and loads again on the next opening. @param {HTMLDetailsElement} details @param {HTMLElement} into */
-function lazily(details, into, load) {
-  let started = false;
-  /** @type {HTMLElement | undefined} */
-  let failure;
-  details.addEventListener('toggle', async () => {
-    if (!details.open || started) return;
-    started = true;
-    failure?.remove();
-    try {
-      await load();
-    } catch (error) {
-      started = false;
-      if (!details.isConnected) return;
-      failure = el('p', 'task-history-error', error.message, { role: 'alert' });
-      into.append(failure);
-    }
-  });
-}
-
-/** @param {Tasks} tasks @param {string} taskId @param {Record<string,any>} entry */
-function historyRecord(tasks, taskId, entry) {
-  const {
-    directory: { personLabel, face },
-    options: { api },
-    store,
-  } = tasks;
-  const item = el('details', 'task-history-record'),
-    summary = el('summary', 'task-history-item');
-  const actor = entry.actor_id,
-    line = el('span', 'task-history-line'),
-    when = el('time', '', ago(entry.created_at), {
-      datetime: entry.created_at,
-      title: new Date(entry.created_at).toLocaleString(),
-    });
-  line.append(
-    el('strong', '', personLabel(actor), { 'data-task-person': actor }),
-    ' ' + (HISTORY[entry.action] || String(entry.action || 'updated it').replaceAll('_', ' ')),
-  );
-  summary.append(face(actor), line, when);
-  item.append(summary);
-  lazily(item, item, async () => {
-    const { task: snapshot } = await api('/tasks/' + taskId + '/history/' + entry.revision);
-    if (store !== tasks.store || !item.isConnected) return;
-    const record = el('div', 'task-history-snapshot'),
-      text = snapshot.result || snapshot.blocked_reason || snapshot.description;
-    record.append(
-      el('p', '', taskStatus(snapshot)),
-      ...(text ? [prose(text, 'task-result-prose')] : []),
-    );
-    item.append(record);
-  });
-  return item;
-}
-
-/** @param {Tasks} tasks @param {string} taskId */
-function taskHistory(tasks, taskId) {
-  const history = el('details', 'task-history'),
-    entries = el('div', 'task-history-items');
-  history.append(el('summary', '', 'Activity'), entries);
-  lazily(history, entries, async () => {
-    const {
-      store,
-      options: { api },
-    } = tasks;
-    entries.replaceChildren();
-    const response = await api('/tasks/' + taskId + '/history?limit=30');
-    if (store !== tasks.store || !history.isConnected) return;
-    for (const entry of response.items || []) {
-      entries.append(historyRecord(tasks, taskId, entry));
-    }
-    if (!entries.children.length) entries.append(el('p', '', 'No activity yet.'));
-  });
-  return history;
-}
-
 /** @param {Tasks} tasks @param {Task} task @param {boolean} claimed */
 function taskFacts(tasks, task, claimed) {
   const { personLabel, face } = tasks.directory;
   const facts = el('dl', 'task-facts');
+  /** @param {string} label @param {HTMLElement} node */
   function add(label, node) {
     const dd = el('dd');
     dd.append(node);
     facts.append(el('dt', '', label), dd);
     return dd;
   }
+  /** @param {string|null} id */
   function person(id, fallback = '') {
     const row = el('span', 'task-fact-person');
     const text = el('span', '', id ? personLabel(id) : fallback);
@@ -130,7 +38,7 @@ function taskFacts(tasks, task, claimed) {
   if (task.accepted_by) {
     const owner = add('Owner', person(task.accepted_by));
     if (claimed) {
-      owner.append(el('span', 'task-claim-note', 'just picked this up', { role: 'status' }));
+      owner.append(el('span', { class: 'task-claim-note', role: 'status' }, 'just picked this up'));
       celebrate(owner);
     }
   } else if (task.available_to_agents) add('Assigned to', person(null, 'Any agent can claim it'));
@@ -238,15 +146,15 @@ function taskBody(tasks, task, claimed) {
     );
   if (task.result && task.status === 'done') body.append(outcome('is-done', 'Result', task.result));
   if (actions.children.length) body.append(actions);
-  if (task.source_message_id && task.thread_id) {
+  const { source_message_id, thread_id } = task;
+  if (source_message_id && thread_id) {
     const links = el('div', 'task-context-links');
     body.append(links);
     links.append(
-      button(
-        'Original discussion',
-        () => onOpenMessage({ id: task.source_message_id, thread_id: task.thread_id }),
-        { className: 'task-context-link', symbol: 'message' },
-      ),
+      button('Original discussion', () => onOpenMessage({ id: source_message_id, thread_id }), {
+        className: 'task-context-link',
+        symbol: 'message',
+      }),
     );
   }
   body.append(...tasks.pendingNotice(), taskHistory(tasks, task.id));

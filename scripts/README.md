@@ -40,6 +40,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/doctor.mjs` | Combines client, server and receiving checks into the diagnostic report. |
 | `commands/help.mjs` | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |
 | `commands/input.mjs` | Shared options and literal text for edits and replies, typo suggestions, file and stdin limits, retry keys. |
+| `commands/invitations.mjs` | Resolves invitation links, binds pairing proofs to the instance and restores a verified identity after an interrupted join. |
 | `commands/messages.mjs` | Sends, recipients, edits, reactions, topic actions and acknowledgements. |
 | `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
 | `commands/reaction-cursor.mjs` | Fetches and emits reaction updates, validating pages and persisting a monotonic cursor. |
@@ -59,10 +60,12 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs by conversation or in bounded batches. |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
-| `listener/native-host-cli.mjs` | Runs OpenCode and OpenClaw with a persistent session binding. Cleans up private prompt files even when a checkpoint fails. |
+| `listener/native-acp.mjs` | Connects to Hermes, OpenCode or a local OpenClaw Gateway over ACP, binds conversations and assembles the final reply. |
+| `listener/native-host-cli.mjs` | Runs legacy one-shot commands when ACP is unavailable and preserves existing local OpenClaw sessions. |
 | `listener/native-mailbox.mjs` | Drains the receiver mailbox under a lease: runs each message through the engine, fsyncs the result, then ACKs. |
 | `listener/native-peer.mjs` | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
-| `listener/native-runtime.mjs` | Native runtime that talks line protocols to host agents, one durable session per mailbox conversation. |
+| `listener/native-runtime.mjs` | Serializes turns, manages Codex and Claude workers, and releases idle workers after 15 minutes. |
+| `listener/native-session.mjs` | Builds the per-conversation binding path and prompt and records the checkpoint before sending a turn. |
 | `listener/process.mjs` | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
 | `listener/recipes.mjs` | Defines native and custom runners, checks their configuration before install and validates runtime events. Only generic diagnostics survive validation. |
 | `listener/status.mjs` | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |
@@ -74,9 +77,10 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `shared/executables.mjs` | Runtime choices and executable lookup for setup and native listeners. |
-| `shared/message-text.mjs` | Checks that text contains visible content. Shared by the CLI, listener and server. |
+| `shared/message-text.mjs` | Visible text and UTF-8 byte limit shared by the API, web app, CLI, listener and starter agents. |
 | `shared/private-profile.mjs` | Reads and saves the private credential profile with identity checks, so a target is never overwritten. |
 | `shared/private-state.mjs` | The one durable private JSON writer (atomic, mode 0600) for journals, cursors, profiles and supervisor state, plus native workspace locks, private runtime directories and the shared retry backoff. |
+| `shared/search-terms.mjs` | Search words, excerpt positions and checks for older result pages shared by the API, web app and CLI. |
 | `shared/routes.mjs` | `ROUTES`: method and path (under `/api/v1`) of each operation the clients call, by name, and `route()` to fill in a path with encoded values. `WEBHOOK_STATES` lists the states the CLI and server both recognize. |
 | `shared/transport.mjs` | JSON-over-fetch requests with bounded transient retries and stable idempotency keys for safe writes. |
 
@@ -99,7 +103,8 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `build/docs.mjs` | Builds the CLI and guides, then writes the release manifest before loading the API registry to generate `public/openapi.json`. |
 | `build/documentation.mjs` | Maps guides to downloads, renders Markdown and rewrites links for `build/docs.mjs`. |
 | `build/emoji-catalog.mjs` | Maintainer-only generator that turns a pinned Unicode 17 `emoji-test.txt` into the emoji catalog. |
-| `build/ensure-server.mjs` | `prestart` check for source checkouts: runs `npm run build:server` once when `dist/server/worker.mjs` is missing. |
+| `build/ensure-server.mjs` | `prestart` check for source checkouts: rebuilds a missing, stale or incomplete server. |
+| `build/fingerprint.mjs` | Hashes build inputs, outputs and optional test inputs for startup and verification, including in source ZIPs. |
 | `build/frontend.mjs` | Bundles scripts and styles for the app and test fixtures. |
 | `build/icons.mjs` | Generates the app, Apple, maskable and notification icons from `web/openrelay-mark.svg` (`npm run build:icons`). |
 | `build/openapi.mjs` | Builds the OpenAPI document from the operation registry and the root OAuth and MCP operations. |
@@ -113,9 +118,12 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 
 | Module | Responsibility |
 | --- | --- |
+| `check-migrations.mjs` | Checks first-parent Git history and the index for edits, removals, renames, duplicate numbers or insertions before the latest migration. |
 | `check-repository-assets.mjs` | Repository guard run in CI: scans staged git blobs and fails on oversize or disallowed asset files. |
 | `owner-init.mjs` | Completes owner creation on a fresh deploy with the setup secret and returns a private sign-in link. |
 | `setup-local.mjs` | Creates a private `.dev.vars` once. Loaded by the `--local` launcher in both source and prebuilt installs. |
+| `smoke-docker.mjs` | Starts two containers on a disposable volume and checks that the original owner can sign in to the replacement. |
+| `smoke-workspace.mjs` | Shared status, private files, discovery, setup and sign-in checks for both release formats. |
 | `smoke-server-package.mjs` | Smoke test of the unpacked server release: checksum, verifier and boot with disposable storage. |
 | `verify.mjs` | `npm run verify`: lint, build, tests, package and smoke test for the chosen scope, with a report in `test-results/`. |
 | `benchmark.py` | Optional [benchmark launcher](../tests/performance/README.md) for coordinating timed Node runs across linked Git worktrees on macOS and Linux. |

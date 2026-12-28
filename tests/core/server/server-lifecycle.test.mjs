@@ -136,12 +136,15 @@ test('closing before listen or more than once still releases the database', asyn
 });
 
 test('shutdown waits for a disconnected client handler before closing its database', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => {});
   const { promise: started, resolve: entered } = Promise.withResolvers();
   const { promise: pendingRequest, resolve: releaseRequest } = Promise.withResolvers();
   const { promise: result, resolve: handled } = Promise.withResolvers();
   t.after(() => releaseRequest());
   const app = await fixture(t, {
     async fetch(_request, env) {
+      env.onMessageRead();
+      env.onMessageRead();
       entered();
       await pendingRequest;
       try {
@@ -179,6 +182,10 @@ test('shutdown waits for a disconnected client handler before closing its databa
   );
   releaseRequest();
   assert.deepEqual({ ...(await result) }, { available: 1 });
+  assert.deepEqual(
+    warnings.mock.calls.map((call) => JSON.parse(call.arguments[0]).code),
+    ['response_aborted_after_read'],
+  );
   await closing;
   assert.throws(() => app.database.prepare('SELECT 1').get(), /database is not open/);
 });

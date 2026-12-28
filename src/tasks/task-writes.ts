@@ -1,5 +1,6 @@
 // Task writes: operation records, the people a write names, receipts and replays, and chat events.
 import type { Env, Principal, Message, NewMessage } from '../types';
+import { refuseClosed } from '../conversations/closed-topics';
 import { fail, id, sameRequest } from '../security';
 import { findThread, memberOf, isMember } from '../conversations/conversation-access';
 import { writeMessage, decodeMessage, directThreadId, isMessageRow, replyTopic } from '../store';
@@ -11,7 +12,7 @@ import { isReceipt, optionalId, present, requireTask, snapshot, type Task } from
 // Writes. Each has an idempotency key and a request digest; its receipt makes it replayable.
 type Op = { id: string; key: string; digest: string };
 /** A write in progress: who makes it, the task as written and its operation. */
-type Written = { env: Env; principal: Principal; task: Task; op: Op };
+export type Written = { env: Env; principal: Principal; task: Task; op: Op };
 // A changed task also gets a history revision, and a task outside any conversation grants its participants access.
 export function recordOperation(
   { env, principal, task, op }: Written,
@@ -99,23 +100,17 @@ export function validateContext(
 /** Signals the chat messages an operation wrote that the caller can still read; the first is the operation's own. */
 async function publication(c: SignedIn, operationId: string, replayed: boolean) {
   const { env, p: principal } = c;
-  const key = 'task:' + operationId;
-  // In SQLite's BINARY order, [key + ':', key + ';') covers exactly the colon suffixes.
-  // Keep the exact key separate so both searches use the full sender/key index.
+  if (
+    !exists(env.DB, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_publications'")
+  )
+    return;
   const rows = many(
     env.DB,
     isMessageRow,
-    `SELECT * FROM (
-      SELECT * FROM messages WHERE sender_id=? AND idempotency_key=?
-      UNION ALL
-      SELECT * FROM messages WHERE sender_id=? AND idempotency_key>=? AND idempotency_key<?
-    ) ORDER BY CASE WHEN idempotency_key=? THEN 0 ELSE 1 END,seq`,
+    `SELECT m.* FROM task_publications pub CROSS JOIN messages m ON m.seq=pub.message_seq
+    WHERE pub.operation_id=? AND m.sender_id=? ORDER BY m.seq`,
+    operationId,
     principal.id,
-    key,
-    principal.id,
-    key + ':',
-    key + ';',
-    key,
   );
   let primary: Message | undefined;
   // A receipt is not a durable permission grant. An agent who left the source
@@ -203,7 +198,9 @@ export function card(post: unknown, task: Task): Place {
 function replyRoot(env: Env, reply: string, thread: string) {
   const topic = replyTopic(env.DB, reply, thread);
   if (!topic) fail(404, 'not_found', 'Source message not found in this conversation.');
-  return topic.kind === 'direct' ? undefined : topic.root;
+  if (topic.kind === 'direct') return;
+  refuseClosed(env, topic.root);
+  return topic.root;
 }
 function writeEvent(
   { env, principal, task, op }: Written,
@@ -211,8 +208,9 @@ function writeEvent(
   { thread, reply, opens }: Place,
 ) {
   const root = reply === null ? undefined : replyRoot(env, reply, thread);
+  const messageId = id('msg');
   writeMessage(env.DB, {
-    id: id('msg'),
+    id: messageId,
     thread_id: thread,
     sender_id: principal.id,
     type: 'json',
@@ -225,6 +223,13 @@ function writeEvent(
     ...(opens ? { new_thread: opens } : {}),
     ...(root === undefined ? {} : { reply_to: root, topic_root_id: root }),
   });
+  run(
+    env.DB,
+    'INSERT INTO task_publications(message_seq,operation_id,event) SELECT seq,?,? FROM messages WHERE id=?',
+    op.id,
+    event,
+    messageId,
+  );
 }
 // An offer targets all eligible agents in ID order. Every other alert has at most one recipient.
 // Fetch names in the same query, but only a private DM needs a valid name for its title.
@@ -245,6 +250,16 @@ function eventRecipients({ env, principal, task }: Written, event: TaskEvent) {
 // already checked membership for every recipient.
 function eventSource({ env, principal, task }: Written, event: TaskEvent, recipients: string[]) {
   const thread = task.thread_id;
+  if (
+    task.source_message_id !== null &&
+    thread !== null &&
+    exists(
+      env.DB,
+      `SELECT 1 FROM messages m JOIN closed_topics t ON t.topic_root_id=COALESCE(m.topic_root_id,m.id) WHERE m.id=?`,
+      task.source_message_id,
+    )
+  )
+    return;
   if (thread === null || !isMember(env, thread, principal.id)) return;
   if (event !== 'available' && recipients.some((id) => !isMember(env, thread, id))) return;
   return { thread, reply: task.source_message_id };
@@ -274,24 +289,19 @@ export function postEvent(written: Written, event: TaskEvent, placed?: Place) {
     );
   }
 }
-/** Takes back an offer that ended, because someone claimed it or it was reassigned, archived or closed: every other
- * agent's alert still waiting for it is settled, so nobody else is woken for the task or finds it in their inbox.
- * Only messages published by this task's operations are offers. An ordinary
- * forwarded card can have identical JSON and even a similar key. Seek the
- * operation's sender/key range, then verify the original request digest. */
-export function withdrawOffer({ env, principal, task }: Written) {
+// Only settle actionable notices published by this task. Reading a card or
+// accepting a task does not acknowledge a delivery.
+export function withdrawNotices({ env, task, principal }: Written, event: TaskEvent) {
   run(
     env.DB,
     `UPDATE deliveries INDEXED BY deliveries_message SET settled=1,acked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    WHERE acked_at IS NULL AND recipient_id<>? AND message_seq IN (
-      SELECT m.seq FROM workspace_task_operations op CROSS JOIN messages m
-      WHERE op.task_id=? AND m.sender_id=op.actor_id
-        AND m.idempotency_key>='task:'||op.id AND m.idempotency_key<'task:'||op.id||';'
-        AND m.request_hash=op.request_hash AND m.type='json'
-        AND CASE WHEN json_valid(m.content) THEN json_extract(m.content,'$.kind')='task'
-          AND json_extract(m.content,'$.task_id')=op.task_id
-          AND json_extract(m.content,'$.event')='available' END)`,
+ WHERE acked_at IS NULL AND (?<>'available' OR recipient_id<>?) AND message_seq IN (
+ SELECT pub.message_seq FROM workspace_task_operations op JOIN task_publications pub ON pub.operation_id=op.id
+ WHERE op.task_id=? AND pub.event=? AND op.revision<?)`,
+    event,
     principal.id,
     task.id,
+    event,
+    task.revision,
   );
 }

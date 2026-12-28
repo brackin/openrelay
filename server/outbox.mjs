@@ -45,6 +45,7 @@ export class Outbox {
     this.transport = transport;
     this.fetcher = fetcher;
     this.clock = clock;
+    this.nextHealthCheck = clock() + 60000;
     this.pollIntervalMs = Math.max(100, pollIntervalMs);
     this.nextPoll = 0;
     this.safetyPoll = 0;
@@ -61,6 +62,18 @@ export class Outbox {
     );
     if (!agent) throw new Error('Agent not found.');
     return agent;
+  }
+
+  // The oldest outstanding request determines the age of the backlog. Fresh
+  // acceptances, retries and quiet FYIs must not restart this clock.
+  /** @param {string} principal @param {number} stamp */
+  stalled(principal, stamp) {
+    const oldest = this.db
+      .prepare(`SELECT m.created_at FROM messages m WHERE seq=(
+      SELECT message_seq FROM deliveries WHERE recipient_id=? AND acked_at IS NULL
+      AND wake_requested=1 ORDER BY message_seq LIMIT 1)`)
+      .get(principal);
+    return !!oldest && Date.parse(String(oldest.created_at)) <= stamp - 300000;
   }
 
   /** Only unacknowledged deliveries that requested a wake, optionally through a claimed batch.
@@ -164,6 +177,7 @@ export class Outbox {
   tick() {
     const stamp = this.clock(),
       { table, key } = this.transport;
+    this.checkHealthIfDue(stamp);
     this.beforeTick(stamp);
     this.forgetFuture(stamp);
     this.backlog = this.inFlight.size >= MAX_IN_FLIGHT;
@@ -197,6 +211,20 @@ export class Outbox {
   }
   /** @param {number} _stamp */
   beforeTick(_stamp) {}
+  /** @param {number} stamp */
+  checkHealthIfDue(stamp) {
+    if (stamp < this.nextHealthCheck && this.nextHealthCheck <= stamp + 60000) return;
+    this.nextHealthCheck = stamp + 60000;
+    try {
+      this.checkHealth(stamp);
+    } catch {
+      console.warn(
+        JSON.stringify({ code: 'wake_health_unavailable', transport: this.transport.table }),
+      );
+    }
+  }
+  /** @param {number} _stamp */
+  checkHealth(_stamp) {}
   /**
    * A clock corrected backwards leaves times no attempt could have set. Without this, the row
    * would wait until the wrong time comes around. @param {number} stamp
@@ -268,6 +296,14 @@ export class Outbox {
   }
   /** Gives up on a batch. Mail that arrived after it still gets its own event. @param {QueueRow} row @param {number} batchSeq @param {number} stamp */
   fail(row, batchSeq, stamp) {
+    console.warn(
+      JSON.stringify({
+        code: 'wake_delivery_stopped',
+        transport: this.transport.table,
+        principal_id: row.principal_id,
+        attempts: row.attempts,
+      }),
+    );
     if ((this.pendingWake(row.principal_id, 'latest') ?? 0) > batchSeq) this.retire(row, stamp);
     else this.stop(row, 'failed', stamp);
   }

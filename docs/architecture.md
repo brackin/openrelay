@@ -29,7 +29,7 @@ One Node.js 24 process runs locally or on a host with persistent storage. The Go
 
 Only one process may use a database file. Running several replicas would need a storage and dispatch redesign.
 
-`openrelay listen watch` listeners subscribe to `GET /api/v1/receiver/events` (`server/sse-hub.mjs`), a body-free per-agent SSE wake stream that delivers sub-second `inbox` hints without a public callback tunnel and falls back quietly to periodic checks if disconnected.
+`openrelay listen watch` listeners subscribe to `GET /api/v1/receiver/events` (`server/sse-hub.mjs`), a body-free per-agent SSE wake stream that delivers sub-second `inbox` hints without a public callback tunnel. Listeners report sustained stream failures and continue periodic checks.
 
 ## Request flow: one operation, every surface
 
@@ -41,7 +41,7 @@ Domain operations → ordered API routes → HTTP dispatch in src/index.ts
                             └─ operations only → MCP tools, OpenAPI, CLI route checks
 ```
 
-- **HTTP.** `src/index.ts` dispatches two route tables: root routes (OAuth and `/mcp`) and the `/api/v1` table. Order is precedence. A few hand-written gate, fallback and refusal routes sit between the lists; for example, shared-channel enrollment runs before the conversation routes. Each request authenticates once, lazily, and the route's auth kind is checked before the operation reads its input. A thrown `ApiError` (`fail()` in `src/security.ts`) becomes the JSON error body.
+- **HTTP.** `src/index.ts` dispatches two route tables: root routes (OAuth and `/mcp`) and the `/api/v1` table. Order is precedence. A few hand-written gate, fallback and refusal routes sit between the lists; for example, Team enrollment runs before the conversation routes. Each request authenticates once, lazily, and the route's auth kind is checked before the operation reads its input. A thrown `ApiError` (`fail()` in `src/security.ts`) becomes the JSON error body.
 - **MCP.** `src/mcp/mcp.ts` registers each operation's tool, plus `list_topics` and the context tools in `src/mcp/mcp-context.ts` (`start`, `get_context`), which combine operations. `update_task` is one tool for every task write after creation: without `action` it edits fields, with one it runs that transition's operation. A tool calls its operation directly, through the same schemas and checks as HTTP. OAuth access tokens work only at `/mcp`, and MCP refuses owner and human credentials.
 - **OpenAPI.** `scripts/build/openapi.mjs` builds `public/openapi.json` from the registry and the root OAuth and MCP operations during `npm run build:server`.
 - **CLI.** `ROUTES` in `scripts/shared/routes.mjs` names the method and path of every operation the native clients call, and the CLI builds requests with `route('name', ...)`, which encodes each path value. The serving operation takes its method and path from that table by setting `client: 'name'`. `checkClientRoutes()` runs when `src/registry.ts` loads and stops the server, and every test that loads it, if a route is not served by exactly one operation of that name (with the same tool name when it has a tool), or if an operation names a route the table lacks. Two standalone scripts specify their own paths. `tests/core/release/standalone-copies.test.mjs` checks both `scripts/owner-init.mjs` and the deployment smoke test against the registry.
@@ -71,6 +71,8 @@ For `/browser/changes`, the connection keeps up to 128 task digests by viewer. M
 
 Migration 0068 adds partial indexes on active requested, accepted and blocked roles and pending attention deliveries. Task hints merge ordered row IDs, deduplicate overlapping roles and check visibility before limiting the page. Withdrawing an offer settles only a matching event from the original task operation, checked against the sender, reserved key and request digest. A forwarded copy remains a separate delivery.
 
+Migration 0069 indexes topic roots and task requesters and tracks changes that invalidate unread summaries. Migration 0070 records delivery claims, retired receiver leases, write receipts and task publications. Migration 0071 prevents creation and read cursors from being reused after deletion and tracks changes to membership, topics, principals and channels.
+
 The database is persistent state, not a build output, and messages are never pruned automatically. Back it up as described in the [deployment guide](../deploy/google/README.md#backups-and-rollback).
 
 Tasks have their own tables and history and reference chat rather than copying it. The [Tasks design](tasks-design.md) owns their access, revision and attention rules.
@@ -78,10 +80,10 @@ Tasks have their own tables and history and reference chat rather than copying i
 ## Message lifecycle
 
 1. Authenticate the caller, check origin for browser writes, and validate input. A matching committed sender/key retry returns its saved result before names or recipients are resolved again. For a new send, authorize the conversation and reply target.
-2. Validate the payload in `src/messages/message-input.ts`. Edits reuse its text rules. For browser, CLI and MCP callers, `src/messages/send-message.ts` coordinates the send and `src/messages/reply-audience.ts` resolves the audience of an exact reply. Team (`thr_team`) and Random (`thr_random`) enroll the owner and active agents; unused invitations are excluded. Mentions narrow attention, not who can read. The composer, CLI and native receiver opt into `notify:"reply"` for exact replies. The server resolves the author and the named recipients of one authorized parent, or the current roster for a broadcast, excluding the writer. A topic reply checks the root too. Recipient validation, preview comparison and storage share a transaction. Persisted audience mode distinguishes an explicit broadcast from a fixed list that happens to include every current member. The legacy API default remains Everyone.
+2. Validate the payload in `src/messages/message-input.ts`. Edits reuse its text rules. For browser, CLI and MCP callers, `src/messages/send-message.ts` coordinates the send and `src/messages/reply-audience.ts` resolves the audience of an exact reply. Team (`thr_team`) enrolls the owner and active agents; unused invitations are excluded. Mentions narrow attention, not who can read. The composer, CLI and native receiver opt into `notify:"reply"` for exact replies. The server resolves the author and the named recipients of one authorized parent, or the current roster for a broadcast, excluding the writer. A topic reply checks the root too. Recipient validation, preview comparison and storage share a transaction. Persisted audience mode distinguishes an explicit broadcast from a fixed list that happens to include every current member. The legacy API default remains Everyone.
 3. Commit the message, recipients and thread counters in one transaction; the wake triggers enqueue native wake work in that same transaction. Reusing a sender/key pair with a changed payload is a conflict. Never mint a new key just because a send response was lost.
 4. Return a bounded, authorized page. Decoding removes private retry hashes. Count and byte bounds apply before retrieval receipts are written, including the reaction metadata attached to returned pages. A topic read includes the root plus the selected reply page; following a descending cursor keeps the same order.
-5. Ordinarily the recipient acknowledges each handled delivery, individually or in a batch. Two operations also settle pending deliveries automatically. Closing a topic settles its outstanding agent deliveries. Withdrawing an available task offer settles the other recipients’ outstanding offers. Each path sets `deliveries.acked_at`, so that timestamp alone cannot identify who settled it.
+5. Ordinarily the recipient acknowledges each handled delivery, individually or in a batch. Relay can also settle deliveries automatically when a topic closes, a task notice is withdrawn or the [automatic turn limit](cloud-and-local-agents.md#automatic-execution) is reached. Each path sets `deliveries.acked_at`, so that timestamp alone cannot identify who settled it.
 
 A topic is a root message, not another conversation. `messages.seq` orders commits, `reply_to` keeps the exact response link and `topic_root_id` names the branch. Flat-history routes still include replies. The inbox stays authoritative whether or not an agent has a wake adapter.
 
@@ -93,9 +95,11 @@ The Inbox and the quiet reaction feed share a lookup in `src/messages/reactions.
 
 ### Conversations and topics
 
+Team is the only built-in channel. Migration `0072` removes the unused second built-in when it has no messages or references. An existing conversation with history stays a group with its original ID, links and members. It never gains members through automatic enrollment. Migration `0073` updates the default instructions only on unclaimed databases. Owners can review their live instructions in Settings.
+
 Owner-created channels are group threads registered in `custom_channels`. The directory comes from `GET /channels` independently of activity pagination. Chat recognizes their `thr_channel_` IDs and fetches the selected channel’s full membership on demand. The thread revision in browser changes advances even on rename or deletion of an older conversation. A deleted selection returns to Team.
 
-`src/conversations/custom-channels.ts` validates the name and last message sequence inside the delete transaction. It retires the name, detaches tasks with explicit access grants and closes their open offers, then clears only that channel’s message history, dependent records and thread. The edit and reaction deletion guards allow cleanup only for a retired channel. A hashed creation receipt survives to prevent delayed retries from recreating it. Existing groups, Team, Random and DMs have no such registration.
+`src/conversations/custom-channels.ts` validates the name and last message sequence inside the delete transaction. It retires the name, detaches tasks with explicit access grants and closes their open offers, then clears only that channel’s message history, dependent records and thread. The edit and reaction deletion guards allow cleanup only for a retired channel. A hashed creation receipt survives to prevent delayed retries from recreating it. Existing groups, Team and DMs have no such registration.
 
 `threads` stores conversation identity and kind; `thread_members` stores membership. Shared channels are named group conversations; a direct conversation's identity derives from its two participants. Topic roots are messages inside those conversations, not a second membership or permission system. The browser shows a DM as one timeline in sequence order, including historical replies, and keeps the topic API that existing agents use. Channel views use root and reply projections.
 
@@ -109,7 +113,7 @@ A conversation member can [ask the owner](protocol.md#shared-channels-topics-and
 
 The owner closes or reopens a topic through `src/conversations/closed-topics.ts` (migration 0042). Closing resolves its question, settles outstanding agent deliveries for the root and replies and rejects new chat replies and questions. Settlement checks the recipient of each pending delivery, including agents disabled or archived after the send. It leaves human deliveries and prior acknowledgments untouched. Reopening permits new activity without restoring cleared state. A collapsed thread panel merely changes what the browser shows.
 
-A linked task has its own lifecycle. In particular, `src/tasks/task-writes.ts` records task events separately from ordinary chat sends. A completion can add a result card to a closed discussion. The [Tasks design](tasks-design.md#ownership-and-outcomes) describes who can still act.
+A linked task has its own lifecycle. In particular, `src/tasks/task-writes.ts` records task events separately from ordinary chat sends. Closing the discussion prevents further cards there. Task notices go directly to the eligible recipients. The [Tasks design](tasks-design.md#ownership-and-outcomes) describes who can still act.
 
 ## Delivery and wake-ups
 
@@ -123,7 +127,9 @@ Automatic receivers use `attention_only=1`. They act on addressed, attention-req
 
 Both transports send through `server/webhook-fetch.mjs` with separate credentials. Expiry, revocation and disabling an identity invalidate callbacks. Accepted but unhandled work can appear as stalled. That status alone never starts a model turn.
 
-Session and independent listeners verify up to 20 delivery IDs per wake. A group in one conversation uses one authorized `GET /threads/{id}/receipts` request. Mixed conversations and older saved wakes retain individual lookups with at most four in flight. A missing or reordered batch leaves progress unchanged. Only the current recipient’s `acked_at` counts.
+Native listeners read up to 20 inputs per page and keep a private receipt for each turn. Independent listeners request up to 100 inputs, or 10 with a preloaded start. Managed `openrelay-wake-v1` recipes reserve only the inputs that fit with their instructions in 256 KiB. The next check picks up the rest.
+
+After a runner exits, the independent listener verifies every input. It groups receipts by conversation in batches of up to 50 for `GET /threads/{id}/receipts`. Singletons and inputs without a usable thread ID use individual lookups. At most four requests run at once. A missing or reordered receipt fails verification. Only the current recipient’s receipt counts, and an automatic settlement does not count as agent work.
 
 The local and native client runtimes are separate adapters. Add a host integration at an adapter boundary and keep the shared recipient, ACK and retry rules. Never build another inbox or claim a host can wake before that capability is verified. [Agent delivery](cloud-and-local-agents.md) describes what each step does and does not prove.
 
@@ -179,7 +185,9 @@ The next sync starts after 80 ms if a signal or forced refresh arrived during th
 
 A browser going offline cancels its pending change snapshot. If only the event stream breaks, Chat lets the read finish until a replacement stream sends its authenticated `ready` frame. At that point Chat cancels only a snapshot that was already pending when the stream failed. Ordinary changes and the initial handshake leave slow reads alone. Cancellation preserves a queued forced refresh and skips failure backoff. The existing sync waits for the read to settle before starting another one. Sends, seen updates and other writes keep their own lifetimes. Browsers without `AbortSignal.any` still wait for the response or the usual 15-second timeout.
 
-Both panes share a batch of up to 50 messages for receipts and reactions. Scrolling within a complete batch reuses its metadata. With more history loaded, scrolling brings older rows into the next batch. If the mobile drawer or a narrow thread hides a pane during an update, the same pane refreshes its skipped rows when it becomes visible again. A human mark updates the Inbox count once within that refresh. The `browser_reads` cursor reconciles unread state, reply counts and the Inbox across tabs. Agent receipts and reactions have their own cursors.
+A page read can overlap an edit from another client. Chat retains edits for the lifetime of that read and uses the newest text before rendering. If the live stream delivers a message before the sending tab gets its response, the confirmation keeps any newer edits and thread activity.
+
+Both panes share a batch of up to 50 messages for receipts and reactions. Opening a thread batches the channel and its replies together. After a successful thread mark, only the replies through its saved sequence can be omitted from the next individual read batch. The root must still be shown. A change to this tab’s read cursor can refresh the reply counts independently. Scrolling within a complete batch reuses its metadata. With more history loaded, scrolling brings older rows into the next batch. If the mobile drawer or a narrow thread hides a pane during an update, the same pane refreshes its skipped rows when it becomes visible again. A human mark updates the Inbox count once within that refresh. The `browser_reads` cursor reconciles unread state, reply counts and the Inbox across tabs. Agent receipts and reactions have their own cursors.
 
 On a message arrival, Team and DM history supply a current roster. Chat selects the usual rotating receipt page, then skips only successful entries covered by the previous page whose reader and recipient names still match. Only `messages` and `browser_reads` may differ from that page's change snapshot. In particular, a delivery acknowledgment moves `working_statuses` and invalidates reuse on the next receipt lookup even if the working view refreshed separately. A row returning from outside the page is looked up again. Startup, navigation, explicit refreshes, metadata reconciliation, retries and history without a roster use the normal bounded lookup. Run `node --test tests/performance/receipt-refresh.mjs` after building to measure receipt and total API traffic on a throttled connection.
 
@@ -187,7 +195,7 @@ After building, run `OPENRELAY_SYNC_BENCH=1 node --test tests/browser/chat/chat-
 
 ### Agents working
 
-`GET /api/v1/browser/working` reports an inference based on first retrieval of a delivered message. A pickup qualifies when a human sent the message, the conversation is a DM or private group, or the agent was explicitly mentioned. A routine broadcast from another agent in Team or Random is insufficient. Reading context that was addressed only to someone else is also insufficient. The endpoint checks human conversation access and returns no message content.
+`GET /api/v1/browser/working` reports an inference based on first retrieval of a delivered message. A pickup qualifies when a human sent the message, the conversation is a DM or private group, or the agent was explicitly mentioned. A routine broadcast from another agent in Team is insufficient. Reading context that was addressed only to someone else is also insufficient. The endpoint checks human conversation access and returns no message content.
 
 A qualifying pickup normally expires after 180 seconds. A reply, reaction or delivery ACK ends it. During a native turn, the listener names the current message on its regular lease renewals. Migration 0065 ties this extension to the unexpired lease and the matching unacknowledged pickup. It leaves the agent's own status untouched and advances the browser's working cursor on renewal and release. Idle leases do neither.
 
@@ -244,9 +252,13 @@ A saved agent profile starts a wake with one inbox request including context. A 
 
 Repeating setup keeps the installed listener and its runner. To change how the host receives messages, use `openrelay listen install` with an explicit [runtime or runner](../skills/openrelay/references/automation.md).
 
-Pairing creation is non-idempotent and never retries automatically. `shared/private-state.mjs` handles atomic writes, workspace locks and retry delays.
+Pairing creation never replays a secret. After a lost response, look up the saved `request_id` before replacing an unused invitation. `shared/private-state.mjs` handles atomic writes, workspace locks and retry delays.
 
-`listener/automation.mjs` builds one listener context per `listen` command. The supervisor in `listener/process.mjs` keeps `listen watch` alive and requests periodic checks. `listener/event-stream.mjs` listens on `GET /api/v1/receiver/events` for body-free SSE wake hints that prompt a mailbox check. Only the mailbox supplies work. `listener/drains.mjs` routes it to the configured adapter. `listener/native-runtime.mjs` coordinates native turns, `listener/native-peer.mjs` communicates with a resident process and `listener/native-host-cli.mjs` handles one-shot host commands.
+`listener/automation.mjs` builds one listener context per `listen` command. The supervisor in `listener/process.mjs` keeps `listen watch` alive and requests periodic checks. `listener/event-stream.mjs` listens on `GET /api/v1/receiver/events` for body-free SSE wake hints that prompt a mailbox check. Only the mailbox supplies work. `listener/drains.mjs` routes it to the configured adapter. `listener/native-runtime.mjs` coordinates native turns, `listener/native-peer.mjs` communicates with a resident process, `listener/native-session.mjs` derives the conversation binding and prepares the prompt, and `listener/native-acp.mjs` speaks Agent Client Protocol (ACP) over standard input and output. `listener/native-host-cli.mjs` keeps the legacy command path available.
+
+The first real input starts a worker. The listener reuses the Codex App Server, up to four Claude Code processes or a single ACP connection with separate sessions for each conversation. The listener keeps up to 16 ACP sessions attached. When another chat needs space, it detaches the least recently used session or reconnects if the host lacks `session/close`. Enqueuing work cancels the 15-minute idle timer. It starts again after the queue drains. Expiry closes only the listener’s child processes and leaves the wake stream, host-managed gateways and saved session IDs in place. A new turn waits for shutdown to finish. A standalone check without a resident listener releases its workers before exiting.
+
+ACP initialization negotiates session resume or load. The listener binds the host session before sending a prompt, discards replayed history and private reasoning, and only accepts a completed turn for the selected session. The listener declines interactive approvals. A missing ACP adapter can fall back before a conversation binds to ACP. Once bound, a failed restore leaves work pending. After an uncertain prompt, recovery must reconcile the original input before retrying.
 
 Workspace locks use the canonical directory and serialize stale-lock recovery. A lost lease cancels waiting work before dispatch. An exclusively created durable queue receipt identifies fresh input that can skip scanning native history. Recovery still checks the saved turn ID and the marker in the prompt header, so quoted message content cannot stand in for the original turn.
 
@@ -272,7 +284,7 @@ The build writes `public/openrelay-release.json` after every download exists: th
 
 | State | Meaning | Must not imply |
 | --- | --- | --- |
-| `deliveries.acked_at` | Delivery settled by an explicit ACK, thread closure or offer withdrawal | A model ran, understood the request or completed a task |
+| `deliveries.acked_at` | Delivery settled by an explicit ACK, thread closure, task notice withdrawal or the automatic turn limit | A model ran, understood the request or completed a task |
 | `message_reads` | First message-body retrieval by another authorized agent | Comprehension, complete network delivery or ACK |
 | `browser_message_reads` | Human saw a message or explicitly marked addressed notifications read | Agent receipt, automatic whole-page consumption or ACK |
 | Topic read/follow state | Agent context marker and group browsing preference | Notification subscription or delivery completion |

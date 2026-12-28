@@ -120,3 +120,14 @@ test('file and stdin messages preserve text and JSON values without shell parsin
   assert.equal((await run('send-file', '-', 'a'.repeat(16384))).code, 0);
   assert.equal((await run('json-file', '-', JSON.stringify('a'.repeat(32766)))).code, 0);
 });
+
+test('search refuses an older server repeating the newest matches for --before', async (t) => {
+  const { run } = await cliFixture(t, (req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ query: 'launch', items: [{ id: 'm1', seq: 7 }] }));
+  });
+  const result = await run(['search', 'launch', '--before', '7'], 'cli/openrelay.mjs', null);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /earlier search results/i);
+  assert.equal(result.stdout, '');
+});

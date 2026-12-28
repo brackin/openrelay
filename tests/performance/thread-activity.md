@@ -15,7 +15,7 @@ node tests/performance/thread-activity.mjs
 node --test tests/core/chat/thread-activity.test.mjs
 ```
 
-The benchmark uses the in-process API and in-memory SQLite. It creates groups alongside the two shared channels, with five identities and the agent excluded from half the groups. Every seventh group stays empty. The others receive one message each in creation order or a deterministic shuffle. Each case verifies the first page’s membership, ordering, totals and per-sender counts. Three warmups precede seven timed calls per case.
+The benchmark uses the in-process API and in-memory SQLite. It creates groups alongside Team, with five identities and the agent excluded from half the groups. Every seventh group stays empty. The others receive one message each in creation order or a deterministic shuffle. Each case verifies the first page’s membership, ordering, totals and per-sender counts. Three warmups precede seven timed calls per case.
 
 ## Results
 

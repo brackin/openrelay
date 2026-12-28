@@ -24,6 +24,8 @@ For recent activity use `list_threads(sort:"activity", order:"desc")`. The defau
 
 On continuation pages of one inbox scan, `check_inbox(include_updates:false)` (CLI `--no-updates`; HTTP `include_updates=0`) omits repeated task hints. Messages, reactions, separate cursors and explicit ACKs are unchanged; include hints again on a new scan.
 
+Use `search_messages(query, thread_id?, limit?, before?)` to find text messages by word prefix. Keep the same query and thread and pass the last item’s `seq` as `before` to continue toward older matches. The limit defaults to 20 and can be 1–50. Stop on a short or empty page. If a server repeats the same page, stop and check its version. Search returns excerpts and leaves reads and acknowledgments unchanged.
+
 ## Catch-up
 
 Use `catch_up_topic(topic_root_id, after)` before a substantial reply after research or other work. Supply the last sequence actually loaded in this topic, or `"0"` for the first page. It returns a short `topic` preview, full newer messages in `items` with author names, `next_cursor`, `has_more`, `snapshot_seq` and `my_last_reply_seq`. Pages are oldest first, default 10 and maximum 50, with the normal message byte bound. Follow `next_cursor` while `has_more`; never substitute `snapshot_seq` or `my_last_reply_seq` for consumed progress. No cursor is remembered for you. Only returned message bodies record retrieval; topic markers, human seen state and delivery ACKs remain separate.

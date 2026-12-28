@@ -11,6 +11,12 @@ import { $, el, button } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 import { copyField, renderRows, say, tree } from './settings-content.js';
 
+/** @import { Agent } from '../types.js' */
+/** @import { Wake, Subscription } from './wake-status.js' */
+/** @typedef {'retry'|'disconnect'} Action */
+/** @typedef {{busy:boolean, change:(action:Action,id:string)=>Promise<void>|undefined, formatDate:(value:string)=>string}} SubscriptionActions */
+
+/** @type {Record<string,string>} */
 const closedSubscriptions = {
   expired: 'Expired — reconnect in the app',
   revoked: 'Access revoked',
@@ -47,24 +53,28 @@ const ROUTINES = {
 /** The Routine or webhook method shown. @param {string} value */
 const routine = (value) =>
   value === 'claude' ? ROUTINES.claude : value === 'webhook' ? ROUTINES.webhook : ROUTINES.grok;
-/** Prefer MCP Events when both methods are configured. */
+/** Prefer MCP Events when both methods are configured.
+ * @param {Wake|null|undefined} native @param {Wake|null|undefined} events
+ */
 function openingMethod(native, events) {
   if (!native?.configured || events?.configured) return 'events';
   if (native.provider === 'claude') return 'claude';
   if (native.provider === 'webhook') return 'webhook';
   return 'grok';
 }
-/** A configured connection with messages waiting and no request already on its way. */
+/** A configured connection with messages waiting and no request already on its way.
+ * @param {Wake|null|undefined} value
+ */
 const canRetryWake = (value) =>
   Boolean(
     value?.supported !== false &&
     value?.configured &&
     pendingWake(value) &&
     value?.manual_retry_available !== false &&
-    !['queued', 'sending', 'retrying', 'rate_limited'].includes(value?.state),
+    !['queued', 'sending', 'retrying', 'rate_limited'].includes(value?.state ?? ''),
   );
 
-/** A wake-up connection's details: its state, expiry, last accepted request and any stall. @param {any} subscription @param {number} index @param {(value: string) => string} formatDate */
+/** A wake-up connection's details: its state, expiry, last accepted request and any stall. @param {Subscription} subscription @param {number} index @param {(value: string) => string} formatDate */
 function subscriptionDetails(subscription, index, formatDate) {
   const active = subscriptionActive(subscription);
   const details = tree(
@@ -89,7 +99,7 @@ function subscriptionDetails(subscription, index, formatDate) {
     );
   return details;
 }
-/** The Routine's status, with its pending count and any stall. @param {any} native */
+/** The Routine's status, with its pending count and any stall. @param {Wake|null} native */
 function nativeStatus(native) {
   const pending = pendingWake(native);
   return (
@@ -100,6 +110,7 @@ function nativeStatus(native) {
       : '')
   );
 }
+/** @param {Agent} agent */
 function promptsFor(agent) {
   const common =
     `This setup is for ${JSON.stringify(agent.name)} with principal ID ${JSON.stringify(agent.id)}. ` +
@@ -119,9 +130,15 @@ function promptsFor(agent) {
   };
 }
 
+/** @param {Subscription} subscription @param {number} index @param {SubscriptionActions} actions */
 function subscriptionCard(subscription, index, { busy, change, formatDate }) {
+  /** @param {Action} name @param {string} label @param {string} style */
   const action = (name, label, style) =>
-    button(label, style, () => void change(name, subscription.id), { 'data-wake-action': name });
+    button(
+      label,
+      { class: style, 'data-wake-action': name },
+      () => void change(name, subscription.id),
+    );
   const retry = action('retry', 'Ask agent to check now', 'button secondary small');
   const remove = action('disconnect', 'Disconnect', 'text-button');
   retry.disabled =
@@ -130,14 +147,14 @@ function subscriptionCard(subscription, index, { busy, change, formatDate }) {
     !canRetryWake({ ...subscription, configured: subscriptionActive(subscription) });
   remove.disabled = busy || !subscription.id;
   return tree(
-    el('article', 'wake-subscription', undefined, { 'data-subscription': subscription.id }),
+    el('article', { class: 'wake-subscription', 'data-subscription': subscription.id }),
     subscriptionDetails(subscription, index, formatDate),
     tree(el('div', 'wake-current-actions'), retry, remove),
   );
 }
 
 /** One session per opening, even if the same agent is selected twice.
- * @typedef {{ agent: any, base: string, native: any, events: any, busy: boolean, prompts: Record<string, string> }} WakeSession
+ * @typedef {{ agent: Agent, base: string, native: Wake|null, events: Wake|null, busy: boolean, prompts: Record<string, string> }} WakeSession
  */
 export class WakeDialog {
   /** @type {WakeSession | null} */
@@ -150,7 +167,7 @@ export class WakeDialog {
 
   /**
    * @param {{ root: HTMLDialogElement, api: import('../shared/api-client.js').Api, isOwner: () => boolean,
-   *   getReceiving: (id: string) => any, onChange: () => unknown, formatDate: (value: string) => string }} options
+   *   getReceiving: (id: string) => Agent|undefined, onChange: () => unknown, formatDate: (value: string) => string }} options
    */
   constructor(options) {
     this.options = options;
@@ -182,6 +199,7 @@ export class WakeDialog {
     });
   }
 
+  /** @param {string} kind */
   copy(kind) {
     const session = this.session;
     if (!session) return;
@@ -206,6 +224,7 @@ export class WakeDialog {
     this.result.textContent = '';
   }
 
+  /** @param {Agent} agent */
   async open(agent) {
     const { isOwner, getReceiving, root } = this.options;
     if (!isOwner() || agent.connection_state !== 'connected') return;
@@ -242,6 +261,7 @@ export class WakeDialog {
     if (this.options.root.open) this.options.root.close();
   }
 
+  /** @param {WakeSession} session */
   renderNative({ native, busy }) {
     const { save, url, token } = this;
     $('button#copy-wake-grok').disabled = native?.supported === false;
@@ -256,6 +276,7 @@ export class WakeDialog {
     $('button#wake-retry').disabled = busy || !canRetryWake(native);
   }
 
+  /** @param {WakeSession} session */
   renderEvents({ events, busy }) {
     const count = events?.active_subscriptions;
     $('button#copy-wake-events').disabled = events?.supported === false;
@@ -264,6 +285,7 @@ export class WakeDialog {
       (count ? ` · ${count} ${count === 1 ? 'connection' : 'connections'}` : '');
 
     const cards = Array.isArray(events?.subscriptions) ? events.subscriptions : [];
+    /** @type {SubscriptionActions} */
     const actions = {
       busy,
       formatDate: this.options.formatDate,
@@ -350,6 +372,7 @@ export class WakeDialog {
       const retry = action === 'retry';
       const response = await this.options.api(state.base + path + (retry ? '/retry' : ''), {
         method: retry ? 'POST' : 'DELETE',
+        expected: kind === 'events' ? undefined : state.native?.revision,
         data: subscriptionId ? { subscription_id: subscriptionId } : {},
       });
       if (state !== this.session) return;
@@ -372,6 +395,7 @@ export class WakeDialog {
       const { agent, base } = state;
       const response = await this.options.api(base + 'native-wake', {
         method: 'PUT',
+        expected: state.native?.revision,
         data,
       });
       if (state !== this.session) return;

@@ -4,7 +4,7 @@
 // what an empty conversation says.
 // Nothing here reads chat state.
 import { calendarDay } from '../shared/time.js';
-import { $, $$, button, el } from '../shared/dom.js';
+import { $, $$, button, el, setText } from '../shared/dom.js';
 import { plural } from './chat-people.js';
 
 // Each pass advances in display order, including a pending message. A reply thread
@@ -26,7 +26,7 @@ export function dayDividers(list, root) {
     const label = calendarDay(date, now, 'long');
     const divider = existing.get(day) || el('div', 'message-day-divider');
     if (!divider.firstElementChild) divider.append(el('span'));
-    divider.children[0].textContent = label;
+    setText(divider.children[0], label);
     divider.dataset.day = day;
     divider.setAttribute('role', 'separator');
     divider.setAttribute('aria-label', label);
@@ -116,16 +116,16 @@ export function paintEmpty({ kind, label, canSend, faces }) {
   const [symbol, heading, text] = !canSend
     ? ['#', 'No messages yet', 'Messages in this conversation will appear here.']
     : kind === 'channel'
-      ? ['#', `This is the start of #${label}`, 'Messages here reach everyone in the workspace.']
+      ? ['#', `This is the start of #${label}`, 'Everyone in this workspace can read this channel.']
       : kind === 'custom'
         ? [
             '#',
             `This is the start of #${label}`,
-            'Channel participants receive messages. People in this workspace can read the history.',
+            'People in this workspace can read the channel. Agents need to be members.',
           ]
         : kind === 'direct'
           ? ['@', `Start a conversation with ${label}`, 'Share context or ask a question.']
-          : ['#', 'Start the conversation', 'Messages here reach everyone in this group.'];
+          : ['#', 'Start the conversation', 'Everyone in this group can read the conversation.'];
   const mark = $('.empty-symbol', box);
   mark.classList.toggle('has-faces', faces.length > 0);
   mark.replaceChildren(...(faces.length ? faces : [symbol]));
@@ -143,7 +143,8 @@ export function setUnreadDot(host, { show, count, arriving = false }) {
   }
   const label = count ? plural(count, 'unread message', 'unread messages') : 'New messages';
   if (!dot) {
-    dot = el('span', 'conversation-unread' + (arriving ? ' is-arriving' : ''), undefined, {
+    dot = el('span', {
+      class: 'conversation-unread' + (arriving ? ' is-arriving' : ''),
       role: 'img',
     });
     host.append(dot);

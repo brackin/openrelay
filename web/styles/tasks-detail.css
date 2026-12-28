@@ -92,7 +92,7 @@
 }
 .task-detail-body h2 {
   margin: 0 0 var(--space-3);
-  font-size: 20px;
+  font-size: var(--text-title-sm);
   line-height: var(--leading-tight);
   font-weight: 600;
   letter-spacing: var(--tracking-title);
@@ -267,7 +267,8 @@
   font-size: var(--text-sm);
   color: var(--muted);
 }
-.task-load-more {
+.task-load-more,
+.task-history-more {
   margin: var(--space-2) auto;
   display: flex;
 }
@@ -299,6 +300,14 @@
   background: var(--danger-soft);
   color: var(--danger);
   border: 1px solid var(--danger-line);
+}
+.tasks-status .task-retry {
+  pointer-events: auto;
+  padding: var(--space-1);
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .tasks-status.is-fleeting {
   animation: tasks-status-fleeting 2.4s var(--ease-out-quint) forwards;
@@ -333,12 +342,6 @@
 }
 .task-dialog {
   width: min(580px, calc(100vw - 28px));
-  /* Native dialogs occupy the top layer, outside the keyboard-sized workspace. */
-  top: var(--viewport-top, 0px);
-  bottom: calc(100% - var(--app-height, 100%) - var(--viewport-top, 0px));
-  max-height: calc(var(--app-height, 100dvh) - 32px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding: 0;
 }
 .task-dialog-heading {

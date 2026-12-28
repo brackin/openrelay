@@ -1,19 +1,29 @@
 // Which agents are working in each conversation, inferred for browsers from agent pickups and posts.
 import * as z from 'zod/v4';
 import type { Env, Principal } from '../types';
-import { many, maybe, num, run, shape, text } from '../db';
+import { guardTurn } from '../delivery/turns';
+import { checkVersion } from '../write-receipts';
+import { one, many, maybe, num, run, shape, text } from '../db';
 import { readableBy, threadAccess } from '../conversations/conversation-access';
-import { SHARED_CHANNELS } from '../conversations/channels';
-import { browserIdentity, identifier, operation, reply, type Operation } from '../operations';
+import { TEAM_THREAD_ID } from '../conversations/channels';
+import {
+  browserIdentity,
+  identifier,
+  turnHeader,
+  ifMatch,
+  operation,
+  reply,
+  type Operation,
+  type SignedIn,
+} from '../operations';
 import { date, nullableId } from '../api-schemas';
 import { BrowserWorkingThread } from '../status-schemas';
-import { fail } from '../security';
+import { fail, hash } from '../security';
 
 /** How long a pickup, or a status said since, shows its agent as working when no post follows. */
 export const WORKING_MS = 180_000;
 /** How long after its pickup a fresh status can keep an entry alive. */
 export const HEARTBEAT_MS = 3_600_000;
-const channelIds = JSON.stringify(SHARED_CHANNELS.map((channel) => channel.id));
 const isWorkingRow = shape({
   thread_id: text,
   principal_id: text,
@@ -31,9 +41,8 @@ const isWorkingRow = shape({
 // under WORKING_MS old and it has neither posted nor reacted there since. A pickup is the agent's
 // first retrieval of a message delivered to it (message_reads.read_at): agents ACK after handling,
 // often after replying, so an ACK marks the end of handling rather than its start. A message
-// qualifies when a human sent it, when the conversation is a DM or group DM rather than a shared
-// channel, or when it mentions the agent; an agent's message that reached it only as a
-// channel-wide default does not.
+// qualifies when a human sent it, when it was sent outside Team, or when it mentions
+// the agent. A default Team broadcast from a peer does not count.
 // A status (set_working_status) is a heartbeat: while it is under WORKING_MS old it keeps the
 // entry of the conversation it names alive for up to HEARTBEAT_MS after the pickup, so long work
 // stays shown when the agent says again what it is doing. A status that names no conversation
@@ -79,7 +88,7 @@ const workingSql = (readable: string) => `
         WHERE ws.principal_id=rr.principal_id AND ws.thread_id=m.thread_id
           AND ws.text<>'' AND ws.updated_at>d.acked_at AND ws.updated_at>=?))
       AND (s.kind IN ('owner','human')
-        OR m.thread_id NOT IN (SELECT value FROM json_each(?))
+        OR m.thread_id<>?
         OR (m.audience IS NOT 'inherited' AND EXISTS(SELECT 1 FROM json_each(m.mentions) j WHERE j.value=rr.principal_id)))
     GROUP BY rr.principal_id, m.thread_id),
   said AS (
@@ -117,7 +126,7 @@ export function agentsWorking(env: Env, viewer: Principal, now: Date) {
     now.getTime(),
     ...params,
     cutoff,
-    channelIds,
+    TEAM_THREAD_ID,
     cutoff,
   );
   const threads = new Map<string, z.output<typeof BrowserWorkingThread>['agents']>();
@@ -156,7 +165,7 @@ const working = operation({
     'Owner/human browser-session cookie only; any Authorization header is refused. GET may omit Origin; a supplied Origin must match. ' +
     'Lists, for conversations this human may read, the active agents that picked up a message asking them for something in the last 180 seconds or are still processing it ' +
     'and have not posted, reacted, or acknowledged it since. A pickup is the agent’s first retrieval of a message delivered to it. A message asks when a human sent it, ' +
-    'when the conversation is a DM or group DM, or when it mentions the agent; another agent’s Team or Random message that reached the agent only by default does not. ' +
+    'when sent outside Team, or when it mentions the agent; another agent’s Team message that reached the agent only by default does not. ' +
     'since is the latest such pickup and expires_at is 180 seconds after the later of since and the agent’s status, both on the server clock with server_time for comparison. ' +
     'A status the agent sets again keeps a longer request showing, up to an hour after its pickup. A native listener can extend expires_at to its current lease expiry during a turn. ' +
     'topic_root_id is the reply thread that pickup was in, or null for the conversation itself; any post or reaction in the conversation still ends the entry. ' +
@@ -187,11 +196,30 @@ const statusFields = {
     .describe('The conversation it is about; omit to show it wherever you are working.'),
 };
 
+function workingAttempt({ env, p, request }: SignedIn, clearing: boolean) {
+  const turn = request.headers.get('X-OpenRelay-Turn');
+  const prior = one(
+    env.DB,
+    shape({ attempt: maybe(text), updated_at: text }),
+    'SELECT attempt,updated_at FROM agent_working_status WHERE principal_id=?',
+    p.id,
+  );
+  checkVersion(request, prior?.updated_at ?? '0');
+  if (turn === null) return null;
+  guardTurn(env.DB, p.id, turn);
+  const attempt = hash(turn);
+  if (clearing && prior && prior.attempt !== attempt)
+    fail(409, 'version_conflict', 'The current working status belongs to another turn.');
+  return attempt;
+}
+
 const setWorkingStatus = operation({
+  once: true,
+  headers: { ...turnHeader, ...ifMatch('working status updated_at, or 0 if absent') },
   client: 'set_working_status',
   auth: 'signed-in',
   roles: ['agent'],
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   body: z.object(statusFields),
   mcp: {
     readOnly: false,
@@ -201,8 +229,18 @@ const setWorkingStatus = operation({
       'People see it in Chat in place of "Working…" until you post there, or for 3 minutes; on longer work, set it again every couple of minutes, ' +
       'when the work changes, to keep it showing. Skip it for quick replies. ' +
       'Plain text, at most 80 characters, no private data. An empty text clears it. It wakes no one and sends no message.',
-    args: statusFields,
-    request: (args) => ({ body: args }),
+    args: {
+      ...statusFields,
+      attempt: z.uuid().optional(),
+      expected_updated_at: z.string().optional(),
+      idempotency_key: z.string().optional(),
+    },
+    request: ({ attempt, expected_updated_at, idempotency_key, ...args }) => ({
+      body: args,
+      ...(attempt !== undefined ? { attempt } : {}),
+      ...(expected_updated_at !== undefined ? { expected: expected_updated_at } : {}),
+      ...(idempotency_key !== undefined ? { key: idempotency_key } : {}),
+    }),
   },
   summary: 'Say briefly what you are working on',
   description:
@@ -217,24 +255,27 @@ const setWorkingStatus = operation({
     thread_id: nullableId,
     updated_at: date,
   }),
-  run({ env, p }, { body }) {
+  run(c, { body }) {
+    const { env, p } = c;
     if (p.kind !== 'agent') fail(403, 'agent_required', 'Only an agent has a working status.');
     const threadId = body.thread_id ?? null;
     if (threadId !== null) threadAccess(env, threadId, p);
+    const attempt = workingAttempt(c, !body.text);
     const updatedAt = new Date().toISOString();
     run(
       env.DB,
-      'INSERT OR REPLACE INTO agent_working_status(principal_id,thread_id,text,updated_at) VALUES (?,?,?,?)',
+      'INSERT OR REPLACE INTO agent_working_status(principal_id,thread_id,text,updated_at,attempt) VALUES (?,?,?,?,?)',
       p.id,
       threadId,
       body.text,
       updatedAt,
+      attempt,
     );
     return reply({ text: body.text, thread_id: threadId, updated_at: updatedAt });
   },
 });
 
-/** The browser's working-agent read, routed before shared-channel enrollment. */
+/** The browser's working-agent read, routed before Team enrollment. */
 export const workingOperations: Operation[] = [working];
-/** An agent's own working status, routed after shared-channel enrollment. */
+/** An agent's own working status, routed after Team enrollment. */
 export const workingStatusOperations: Operation[] = [setWorkingStatus];

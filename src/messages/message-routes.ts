@@ -3,9 +3,9 @@ import * as z from 'zod/v4';
 import { taskUpdates } from '../tasks/task-records';
 import type { Env, Principal } from '../types';
 import { decodeMessage, isHistoryRow, isMessageRow, listInbox } from '../store';
-import { fail } from '../security';
+import { fail, hash } from '../security';
 import { readableBy } from '../conversations/conversation-access';
-import { readableSharedChannels } from '../conversations/channels';
+import { teamDirectory } from '../conversations/channels';
 import { principalSummary } from '../conversations/thread-list';
 import { customChannels } from '../conversations/custom-channels';
 import { recordInboxCheck } from '../delivery/receiving';
@@ -21,6 +21,7 @@ import {
   flagValue,
   identifier,
   limit,
+  turnHeader,
   operation,
   pageQuery,
   reply,
@@ -60,9 +61,9 @@ export function wakePeers({ env, p }: SignedIn) {
   ).map((peer) => principalSummary({ ...peer, kind: 'agent' }));
 }
 
-/** Wake reads omit rosters. MCP also reports capacity errors for unavailable shared channels. */
-export function wakeChannels({ env, p, channels: available }: SignedIn) {
-  const { items, errors = [] } = readableSharedChannels(env, p, available);
+/** Wake reads omit rosters. MCP also reports when Team is at capacity. */
+export function wakeChannels({ env, p, teamAvailable }: SignedIn) {
+  const { items, errors = [] } = teamDirectory(env, p, teamAvailable);
   const channels = [
     ...items.map(({ id, title, kind }) => ({ id, title, kind })),
     ...customChannels(env, p),
@@ -112,8 +113,16 @@ export function inboxRequest(args: z.output<z.ZodObject<typeof inboxArgs>>) {
 
 export const readInbox = operation({
   client: 'check_inbox',
+  headers: {
+    ...turnHeader,
+    'X-OpenRelay-Managed': {
+      schema: z.literal('1'),
+      description:
+        'Exclude reserved inputs and return claims: true. With X-OpenRelay-Turn, return only matching claims at their original revision.',
+    },
+  },
   auth: 'signed-in',
-  mcpChannels: 'context',
+  mcpTeam: 'context',
   mcp: {
     readOnly: true,
     description:
@@ -152,7 +161,17 @@ export const readInbox = operation({
   responses: InboxPage,
   run(caller, { query }) {
     const { env, p } = caller;
-    const inbox = withPageMetadata(env, p, listInbox(env.DB, p.id, query));
+    const turn = caller.request.headers.get('X-OpenRelay-Turn');
+    const managed = caller.request.headers.get('X-OpenRelay-Managed') === '1';
+    const inbox = withPageMetadata(
+      env,
+      p,
+      listInbox(env.DB, p.id, {
+        ...query,
+        turn: turn === null ? undefined : hash(turn),
+        managed,
+      }),
+    );
     const reaction_updates = reactionUpdates(env, p, {
       after: query.reaction_after ?? null,
       limit: query.reaction_limit,
@@ -161,6 +180,7 @@ export const readInbox = operation({
       env,
       {
         ...inbox,
+        ...(managed ? { claims: true } : {}),
         ...(query.include_context ? { context: wakeContext(caller, query.since) } : {}),
         reaction_updates,
         ...(p.kind === 'agent' && query.include_updates
@@ -178,7 +198,7 @@ export const readInbox = operation({
 const readMessageReceipts = operation({
   client: 'get_message_receipts',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   mcp: {
     readOnly: true,
@@ -201,7 +221,7 @@ const readMessageReceipts = operation({
 const readMessage = operation({
   client: 'read_message',
   auth: 'signed-in',
-  mcpChannels: 'fresh',
+  mcpTeam: 'fresh',
   params: pathId,
   mcp: {
     readOnly: true,

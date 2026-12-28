@@ -40,7 +40,7 @@ export function findThread(env: Env, threadId: string, principal: Principal) {
 
 // Agents often guess a channel's name; the message says where real IDs come from.
 const NOT_FOUND_HINT =
-  ' Use a conversation ID such as thr_team (Team) or thr_random (Random), or one from start, get_context or list_threads.';
+  ' Use a conversation ID such as thr_team (Team), or one from start, get_context or list_threads.';
 export const threadAccess = (env: Env, threadId: string, principal: Principal) =>
   findThread(env, threadId, principal) ??
   fail(404, 'not_found', 'Thread not found.' + (threadId.includes('_') ? '' : NOT_FOUND_HINT));
@@ -162,5 +162,16 @@ export function threadMetadata(
   const thread = viewerTitle(current, members, p.id);
   return compact
     ? { id: thread.id, title: thread.title, kind: thread.kind }
-    : { ...thread, members };
+    : {
+        ...thread,
+        members,
+        ...(current.id.startsWith('thr_channel_')
+          ? one(
+              env.DB,
+              shape({ revision: num }),
+              'SELECT revision FROM custom_channels WHERE thread_id=?',
+              current.id,
+            )
+          : {}),
+      };
 }

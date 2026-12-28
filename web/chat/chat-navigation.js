@@ -8,7 +8,7 @@ import { emptyHistory } from './paged-feed.js';
 import { $, el, setPageTitle } from '../shared/dom.js';
 import {
   PAGE_SIZE,
-  SHARED_CHANNELS,
+  TEAM_THREAD_ID,
   customChannel,
   emptyFeed,
   stillOpen,
@@ -62,7 +62,7 @@ const VIEWS = {
 export function updateHash(state) {
   const params = new URLSearchParams();
   if (viewingChat(state)) {
-    if (state.selected && state.selected !== 'thr_team') params.set('thread', state.selected);
+    if (state.selected && state.selected !== TEAM_THREAD_ID) params.set('thread', state.selected);
     if (state.branch) params.set('topic', state.branch.root.id);
   } else if (state.view === 'tasks' && state.taskId) params.set('task', state.taskId);
   else params.set('view', state.view);
@@ -218,8 +218,21 @@ function showConversationLoading(chat, id) {
 /** @param {Chat} chat @param {string} id */
 function loadMetadata({ state, api }, id) {
   const known = state.threads.get(id);
-  if (known && (known.kind === 'direct' || id === 'thr_team')) return null;
+  if (known && (known.kind === 'direct' || id === TEAM_THREAD_ID)) return null;
   return api(threadMetadataPath(id));
+}
+// A tap on the current chat in the phone list should only close the list. Pending jumps
+// (including search and unread results) must still navigate to the requested message.
+/** @param {ChatState} state @param {string} id @param {Pending | null} pending */
+function returningFromDrawer(state, id, pending) {
+  return (
+    !pending &&
+    viewingChat(state) &&
+    state.selected === id &&
+    state.feed.loaded &&
+    !state.branch &&
+    $('#workspace').classList.contains('nav-open')
+  );
 }
 // Opens a conversation and its latest page. Its kind picks the page's address, so an unknown
 // conversation's metadata comes first; a known group's loads beside the page. A failed load says
@@ -227,6 +240,7 @@ function loadMetadata({ state, api }, id) {
 /** @param {Chat} chat @param {string} id @param {{ hash?: boolean, pending?: Pending | null }} [options] */
 export async function selectConversation(chat, id, { hash = true, pending = null } = {}) {
   const { state } = chat;
+  if (returningFromDrawer(state, id, pending)) return closeNavigation(state.view);
   leaveTranscript(chat, 'chat', { selected: id, pending });
   const current = stillOpen(state);
   showConversationLoading(chat, id);
@@ -290,9 +304,9 @@ export function forgetConversation(chat, id) {
       if (kind === 'topic' && (state.feed.items.has(root) || state.branch?.root.id === root))
         state.drafts.delete(key);
     }
-    if (viewingChat(state)) void chat.actions.selectConversation('thr_team');
+    if (viewingChat(state)) void chat.actions.selectConversation(TEAM_THREAD_ID);
     else {
-      state.selected = 'thr_team';
+      state.selected = TEAM_THREAD_ID;
       state.feed = emptyFeed(state.selected);
       state.pending = null;
     }
@@ -316,8 +330,15 @@ function closeNavigation(view) {
 }
 /** @param {ChatState} state */
 export function openNavigation(state) {
+  const view = VIEWS[state.view];
+  const name = viewingChat(state)
+    ? $('#thread-title').textContent
+    : $(view.link + ' span').textContent;
+  $('#close-nav span').textContent = 'Back to ' + (name || 'chat');
   setNavigationOpen(true);
-  $(VIEWS[state.view].link).focus({ preventScroll: true });
+  // A long list may have been scrolled elsewhere. Reveal the active conversation or view.
+  const current = $('#sidebar .selected:not(:disabled)');
+  (current?.offsetHeight ? current : $('#close-nav')).focus();
 }
 // Resolve links and sidebar clicks against the same permissions. A deep link can name
 // any string, including a property inherited from Object.
@@ -390,10 +411,10 @@ function startBranch({ state, receipts, reactions }, id, position) {
   state.branchSelection++;
   state.rootStatusDirty = true;
   state.branch = {
+    ...emptyHistory(),
     channelPosition: position,
     root: state.feed.items.get(id) || { id, content: '', sender_id: '', seq: 0 },
     thread_id: state.selected,
-    ...emptyHistory(),
   };
 }
 // The thread panel while its first page loads. Opening it slides it in from the right; another
@@ -437,7 +458,8 @@ export async function openTopic(chat, id, { hash = true, focus = false } = {}) {
   const position = captureFeedPosition(state, id);
   startBranch(chat, id, position);
   showTopicLoading(chat, focus);
-  renderFeed(chat, { position });
+  // The branch render requests the channel and reply metadata in one batch.
+  renderFeed(chat, { position, deferMetadata: true });
   if (hash) updateHash(state);
   await loadOpenedTopic(chat, focus);
 }
@@ -445,10 +467,7 @@ export async function openTopic(chat, id, { hash = true, focus = false } = {}) {
 // buttons.
 /** @param {Chat} chat */
 export function wireNavigation(chat) {
-  for (const channel of SHARED_CHANNELS)
-    $(channel.link).addEventListener('click', () => {
-      void selectConversation(chat, channel.id);
-    });
+  $('#team-link').addEventListener('click', () => void selectConversation(chat, TEAM_THREAD_ID));
   for (const view of PANELS)
     $(VIEWS[view].link).addEventListener('click', (event) =>
       selectView(chat, view, { focus: event.detail === 0 }),
@@ -461,6 +480,11 @@ export function wireNavigation(chat) {
   });
   $('#open-nav').addEventListener('click', () => openNavigation(chat.state));
   close.addEventListener('click', () => closeNavigation(chat.state.view));
+  $('#sidebar').addEventListener('keydown', (event) => {
+    // Let the new-DM picker or an input method take the first Escape.
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing)
+      closeNavigation(chat.state.view);
+  });
   $('#close-topic').addEventListener('click', () => closeTopic(chat, { focus: true }));
   $('#topic-context').addEventListener('click', () => {
     $('#topic-scroll').scrollTop = 0;

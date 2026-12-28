@@ -121,6 +121,28 @@ export const compact = flag('compact must be supplied once as 0 or 1.', false, t
 
 // MCP tool arguments. Each operation validates the request a tool makes, so these describe its inputs.
 export const identifier = z.string().min(1).max(80);
+
+// Optional request headers. The operation that checks each precondition
+// supplies the observed value to look up before retrying.
+export const turnHeader = {
+  'X-OpenRelay-Turn': {
+    schema: z.uuid(),
+    description: 'Attempt UUID from POST /receiver/claim for a managed worker.',
+  },
+};
+export const receiptHeader = {
+  'Idempotency-Key': {
+    schema: z.string().min(1).max(160),
+    description: 'Use one unique key per logical write. Reuse only for an identical retry.',
+  },
+};
+export const ifMatch = (observed: string) => ({
+  'If-Match': {
+    schema: z.string(),
+    description: 'Send the observed ' + observed + '. A stale value returns 409 version_conflict.',
+  },
+});
+
 export const toolMembers = z.array(identifier).min(1).max(32);
 // Models often pass a cursor as a number; a nonnegative safe integer is taken as its decimal string.
 const numericCursor = z.int().min(0).max(Number.MAX_SAFE_INTEGER).transform(String);

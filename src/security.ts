@@ -129,6 +129,16 @@ export function authenticate(request: Request, env: Env): Identity {
   const { token_id, token_kind, ...principal } = row;
   return { principal, tokenId: token_id, tokenKind: token_kind };
 }
+// Run after access checks so an unauthorized caller still gets the usual refusal.
+export function checkExpectedPrincipal(request: Request, principal: Principal) {
+  const expected = request.headers.get('X-OpenRelay-Expected-Principal');
+  if (expected !== null && expected !== principal.id)
+    fail(
+      409,
+      'identity_changed',
+      'The signed-in identity changed. Reload and check the account before continuing.',
+    );
+}
 /** Hosts where plain HTTP is accepted for local development. */
 export const loopback = ['localhost', '127.0.0.1', '[::1]'];
 /** HTTPS, or HTTP on a loopback host. */
@@ -166,7 +176,9 @@ export async function readBody(request: Request, limit: BodyLimit): Promise<stri
   for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
     size += chunk.value.byteLength;
     if (size > limit.bytes) {
-      await reader.cancel();
+      // A cloned request waits for its other branch to finish. Return the
+      // refusal immediately so a protocol handler can still consume that branch.
+      void reader.cancel().catch(() => {});
       limit.tooLarge();
     }
     chunks.push(chunk.value);
@@ -199,8 +211,12 @@ type NewToken = { principal: string; label: string } & (
   | { kind: 'access'; parent: null }
   | { kind: 'session'; parent: string }
 );
-export function mintToken(env: Env, { principal, label, kind, parent }: NewToken) {
-  const token = secret(kind === 'session' ? 'ags' : 'agt');
+export function mintToken(
+  env: Env,
+  { principal, label, kind, parent }: NewToken,
+  proofToken?: string,
+) {
+  const token = proofToken ?? secret(kind === 'session' ? 'ags' : 'agt');
   const tokenId = id('tok');
   run(
     env.DB,

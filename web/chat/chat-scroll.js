@@ -3,9 +3,11 @@
 // view and its offset), pinning to the end, keeping the place through a change outside a render,
 // the channel's place while a reply thread is open, and scrolling one pane to a message without
 // moving the page.
-/** @import { Anchor, ChatState, FeedPosition } from './chat-state.js' */
+/** @import { Anchor, Chat, ChatState, FeedPosition } from './chat-state.js' */
 import { hasTranscriptInteraction } from './chat-motion.js';
-import { highlightMessage } from './chat-feedback.js';
+import { PANES, stillOpen } from './chat-state.js';
+import { METADATA_BATCH_SIZE } from '../messages/message-metadata.js';
+import { highlightMessage, setArrivalPill } from './chat-feedback.js';
 import { $$, $ } from '../shared/dom.js';
 import { messageRow } from './chat-dom.js';
 
@@ -151,6 +153,17 @@ export function rememberChannel(state) {
   if (state.branch && $('#message-scroll').getClientRects().length)
     state.branch.channelPosition = captureFeedPosition(state);
 }
+// A jump can precede both the scroll event and the first resize after the mobile drawer
+// closes. Remember the new position immediately so the old conversation's end pin cannot win.
+/** @type {WeakSet<Element>} */
+const readingHistory = new WeakSet();
+/** @param {Element} scroll */
+function rememberEndPin(scroll) {
+  if (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 2)
+    readingHistory.delete(scroll);
+  else readingHistory.add(scroll);
+}
+
 /** @param {Element | null} element */
 export function revealUnread(element) {
   if (!element) return;
@@ -165,9 +178,112 @@ export function revealUnread(element) {
       scroll.getBoundingClientRect().top -
       12,
   );
+  rememberEndPin(scroll);
   element.setAttribute('tabindex', '-1');
   /** @type {HTMLElement} Message rows are HTML elements. */ (element).focus({
     preventScroll: true,
   });
   highlightMessage(element.matches('.message') ? element : element.querySelector('.message'));
+}
+
+// The two panes share a single scheduled sync, even when both come back at once.
+/** @param {Chat} chat */
+function refreshShown(chat, programmaticScroll = false) {
+  const { state } = chat;
+  state.visibleDirty = true;
+  if (programmaticScroll) chat.reactions.refreshAfterScroll();
+  else if (state.syncing) state.changeQueued = true;
+  else chat.actions.scheduleLive(120);
+}
+/** @param {Chat} chat @param {typeof PANES[keyof typeof PANES]} pane @param {HTMLElement} scroll */
+function observePaneSize(chat, pane, scroll) {
+  const { state } = chat;
+  // A transcript at its end stays there when it changes size, as when its composer grows.
+  let observedWidth = scroll.clientWidth,
+    observedHeight = scroll.clientHeight;
+  /** @type {(() => boolean) | null} */
+  let missedDetails = null;
+  new ResizeObserver(() => {
+    // The drawer or a narrow thread can hide every row from a metadata batch. Only
+    // catch up when the same pane returns. Changing conversations renders its own rows.
+    observedWidth = scroll.clientWidth;
+    observedHeight = scroll.clientHeight;
+    if (!observedHeight) {
+      const current = stillOpen(state, { thread: true }),
+        previous = state.detailsChanges;
+      missedDetails = () =>
+        current() && (!previous || previous !== state.detailsChanges || !!state.detailsRunning);
+      return;
+    }
+    if (!readingHistory.has(scroll)) scroll.scrollTop = scroll.scrollHeight;
+    if (missedDetails?.() && pane.view(state)?.loaded) refreshShown(chat);
+    missedDetails = null;
+  }).observe(scroll);
+  return () => {
+    // WebKit can clamp scrollTop and dispatch scroll before ResizeObserver runs.
+    // Keep the reader's previous intent until the new pane has actually been laid out.
+    if (
+      scroll.clientHeight !== observedHeight ||
+      scroll.clientWidth !== observedWidth ||
+      !observedHeight
+    )
+      return false;
+    rememberEndPin(scroll);
+    return true;
+  };
+}
+
+// Scrolling a transcript to its end clears its new-arrivals count and hides the jump control,
+// which shows again a screen or more above the end. Only history beyond the bounded metadata
+// page can reveal a row that missed the last update.
+const READER_SCROLL_MS = 1500;
+/** @param {Chat} chat */
+export function wireTranscriptScrolling(chat) {
+  const { state } = chat;
+  for (const [prefix, pane] of Object.entries(PANES)) {
+    const scroll = $(pane.scroll),
+      jump = $(pane.jump);
+    const clearArrivals = () => {
+      const view = pane.view(state);
+      if (view) view.newCount = 0;
+      setArrivalPill(jump, 0);
+    };
+    // The jump control glides to the end, at once under reduced motion. If a message lands while
+    // it glides, it finishes at the new end.
+    jump.addEventListener('click', () => {
+      const smooth = !chat.motion.reduced;
+      scrollToEnd(scroll, smooth);
+      clearArrivals();
+      if (smooth)
+        scroll.addEventListener(
+          'scrollend',
+          () => {
+            if (!nearBottom(scroll)) scrollToEnd(scroll, false);
+          },
+          { once: true },
+        );
+    });
+    let readerAt = -Infinity;
+    const reader = () => {
+      readerAt = performance.now();
+    };
+    for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown'])
+      scroll.addEventListener(type, reader, { passive: true });
+    jump.addEventListener('click', reader);
+    const recordPosition = observePaneSize(chat, pane, scroll);
+    scroll.addEventListener(
+      'scroll',
+      () => {
+        if (!recordPosition()) return;
+        if (nearBottom(scroll)) clearArrivals();
+        else setArrivalPill(jump, pane.view(state)?.newCount || 0, { away: farFromEnd(scroll) });
+        if (prefix === 'main') rememberChannel(state);
+        // Both panes share one batch. Include the root in case it is outside the loaded feed.
+        const rows = state.feed.items.size + (state.branch ? state.branch.items.size + 1 : 0);
+        if (rows > METADATA_BATCH_SIZE)
+          refreshShown(chat, performance.now() - readerAt > READER_SCROLL_MS);
+      },
+      { passive: true },
+    );
+  }
 }

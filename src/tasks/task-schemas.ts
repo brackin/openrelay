@@ -1,6 +1,5 @@
 // Task details, compact lists, receipts and mutation results.
 import * as z from 'zod/v4';
-import { statuses } from './task-records';
 import {
   date,
   nullableDate,
@@ -12,6 +11,7 @@ import {
   component,
 } from '../api-schemas';
 
+export const statuses = ['open', 'accepted', 'blocked', 'done'] as const;
 export const maxTaskRevision = Number.MAX_SAFE_INTEGER - 1;
 export const taskRevision = z.int().min(1).max(maxTaskRevision);
 // Request and response fields use the same OpenAPI descriptions.
@@ -109,7 +109,7 @@ export const TaskMutation = component('TaskMutation', {
 });
 // Lists omit full prose. Keep historical detail fields out of strict mutation receipts.
 const taskExcerpt = z.string().min(0).max(240);
-const TaskSummary = component('TaskSummary', {
+export const TaskSummary = component('TaskSummary', {
   ...TaskReceipt.shape,
   accepted_at: nullableDate,
   completed_at: nullableDate,

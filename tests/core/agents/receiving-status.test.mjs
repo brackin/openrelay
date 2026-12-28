@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { conversationFixture } from '../../helpers/conversation-api.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { receivingConnections } from '../../../web/settings/receiving-status.js';
@@ -183,4 +185,34 @@ test('native and MCP Events diagnostics agree with saved configuration and never
   assert.equal(failed.label, 'Needs attention');
   assert.equal(failed.tone, 'stale');
   assert.equal(failed.details[0].text, 'Needs attention');
+});
+
+test('the receiving contract describes the revision used for guarded edits', async (t) => {
+  const f = await conversationFixture(t);
+  const response = await f.call('/agents/receiving?known_items=full', { key: f.owner.key });
+  assert.equal(response.status, 200);
+  const { items, items_version } = response.data;
+  const schema = JSON.parse(await readFile('public/openapi.json', 'utf8')).paths[
+    '/agents/receiving'
+  ].get.responses['200'].content['application/json'].schema;
+  const full = schema.anyOf.find((s) => s.properties.items);
+  assert.ok(full.properties.items.items.required.includes('revision'));
+  for (const agent of items) assert.ok(Number.isInteger(agent.revision));
+  const next = await f.call('/agents/receiving?known_items=' + items_version, { key: f.owner.key });
+  assert.equal(next.data.unchanged, true);
+  assert.equal(next.data.items, undefined);
+});
+
+test('owners see enrollment capacity before activating another new agent', async (t) => {
+  const f = await conversationFixture(t, { onlyOwner: true });
+  const status = async () =>
+    (await f.call('/agents/receiving', { key: f.owner.key })).data.full_channels;
+  assert.equal(await status(), undefined);
+  for (let i = 0; i < 31; i++)
+    assert.equal(
+      (await f.call('/agents', { key: f.owner.key, body: { name: 'Member ' + i } })).status,
+      201,
+    );
+  assert.deepEqual(await status(), ['Team']);
+  assert.equal((await f.send({ thread_id: 'thr_team' }, f.owner)).status, 201);
 });

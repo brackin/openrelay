@@ -14,10 +14,16 @@ test('folding measures the batch before writing and leaves unchanged controls al
     </main>`,
   );
   const result = await page.evaluate(async () => {
-    const released = [];
+    const errors = [];
+    window.addEventListener('error', (event) => errors.push(event.message));
+    const observed = new Set();
     window.ResizeObserver = class extends ResizeObserver {
+      observe(target) {
+        observed.add(target.dataset.collapseId);
+        super.observe(target);
+      }
       unobserve(target) {
-        released.push(target.dataset.collapseId);
+        observed.delete(target.dataset.collapseId);
         super.unobserve(target);
       }
     };
@@ -53,16 +59,28 @@ test('folding measures the batch before writing and leaves unchanged controls al
     await frame();
     mutations.disconnect();
     const resized = reads.splice(0);
+    const beforeRemoval = [...observed].sort();
     messages[0].remove();
     await frame();
     await frame();
-    return { initial, states, resized, writes: changes.length, released, reads };
+    return {
+      initial,
+      states,
+      resized,
+      writes: changes.length,
+      beforeRemoval,
+      remaining: [...observed].sort(),
+      reads,
+      errors,
+    };
   });
   assert.deepEqual(result.initial, [0, 0, 0], 'no toggle inserted between height reads');
   assert.deepEqual(result.states, ['true', null, 'true']);
   assert.ok(result.resized.length >= 3, 'the width change reached the observer');
   assert.equal(result.writes, 0);
-  assert.deepEqual(result.released, ['0']);
+  assert.deepEqual(result.errors, [], 'folding must not trigger a resize loop');
+  assert.deepEqual(result.beforeRemoval, ['0', '1', '2'], 'folded messages keep tracking width');
+  assert.deepEqual(result.remaining, ['1', '2'], 'only the detached message is released');
   assert.deepEqual(result.reads, [], 'a detached row needs no measurement');
 });
 

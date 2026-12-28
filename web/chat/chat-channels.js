@@ -7,6 +7,7 @@
 import { $, el } from '../shared/dom.js';
 import {
   avatar,
+  currentMembers,
   members,
   absorbPeople,
   absorbThread,
@@ -16,6 +17,7 @@ import {
 import { forgetConversation, renderCurrentChannel } from './chat-navigation.js';
 import { renderSidebar } from './chat-sidebar.js';
 import { refresh } from './chat-sync.js';
+import { customChannel } from './chat-state.js';
 
 const labels = {
   create: 'Create channel',
@@ -55,6 +57,31 @@ function applyChannel(chat, thread, created) {
   renderSidebar(chat);
 }
 
+/** @param {Thread['members']} people @param {string[]} invited */
+function checkInvites(people, invited) {
+  if (
+    !Array.isArray(people) ||
+    !people.every((person) => person?.id && typeof person.name === 'string') ||
+    !invited.every((id) => people.some((person) => person.id === id))
+  )
+    throw new Error('Couldn’t confirm the channel members. Check the list and try again.');
+}
+
+/** @param {{thread?:Thread, replayed?:boolean}} result @param {{title:string, members:string[]}} data */
+function createdChannel({ thread, replayed }, data) {
+  // A replay can refer to a channel renamed since the first attempt.
+  if (
+    !thread ||
+    !customChannel(thread.id) ||
+    thread.kind !== 'group' ||
+    !thread.title ||
+    (!replayed && thread.title !== data.title)
+  )
+    throw new Error('Couldn’t confirm the new channel. Try again with the same name and members.');
+  checkInvites(thread.members, data.members);
+  return thread;
+}
+
 // The dialog owns the pending edit. Only confirmed changes go into chat state.
 class ChannelDialog {
   dialog = $('dialog#channel-dialog');
@@ -86,7 +113,8 @@ class ChannelDialog {
   get naming() {
     return this.mode === 'create' || this.mode === 'rename';
   }
-  get valid() {
+  get canSave() {
+    if (this.busy || !this.owner) return false;
     if (this.mode === 'add') return this.chosen.size > 0;
     if (!this.naming) return this.mode === 'delete';
     const title = this.name.value.trim();
@@ -102,7 +130,7 @@ class ChannelDialog {
       input.disabled = busy || (!input.checked && total >= 32);
     this.close.disabled = this.cancel.disabled = busy;
     this.name.disabled = busy || !this.naming;
-    submit.disabled = busy || !this.owner || !this.valid;
+    submit.disabled = !this.canSave;
     submit.textContent = busy ? 'Saving…' : labels[mode];
   }
 
@@ -122,10 +150,10 @@ class ChannelDialog {
   renderRoster() {
     const { list, search, channel, mode, chosen, chat } = this,
       { state } = chat;
-    const current = members(channel),
+    const current = currentMembers(state, channel),
       picking = mode !== 'details';
     const available = availablePeople(chat, channel);
-    const people = picking ? available : [...current];
+    const people = picking ? available : current;
     people.sort((a, b) => a.name.localeCompare(b.name));
     $('#channel-roster-label').textContent = picking ? 'Invite people and agents' : 'Members';
     $('#channel-roster').hidden = picking && !people.length;
@@ -139,7 +167,7 @@ class ChannelDialog {
         el('span', 'channel-kind', this.role(person)),
       );
       if (picking) {
-        const box = el('input', '', undefined, { type: 'checkbox', value: person.id });
+        const box = el('input', { type: 'checkbox', value: person.id });
         box.addEventListener('change', () => {
           if (box.checked) chosen.add(person.id);
           else chosen.delete(person.id);
@@ -225,36 +253,60 @@ class ChannelDialog {
     }
   }
 
+  /** @param {{title:string, members:string[]}} data */
+  async create(data) {
+    // Retrying a lost response must open the original channel.
+    const body = JSON.stringify(data);
+    if (this.createBody !== body) {
+      this.createBody = body;
+      this.createKey = crypto.randomUUID();
+    }
+    const result = await this.chat.api('/channels', { method: 'POST', data, key: this.createKey });
+    return createdChannel(result, data);
+  }
+
   /** @returns {Promise<Thread|null>} */
   async save() {
     const { mode, channel, chosen, name } = this,
       { api } = this.chat;
     const title = name.value.trim(),
       invited = [...chosen].sort();
-    if (mode === 'create') {
-      const data = { title, members: invited },
-        body = JSON.stringify(data);
-      // Retrying a lost response must open the original channel.
-      if (this.createBody !== body) {
-        this.createBody = body;
-        this.createKey = crypto.randomUUID();
-      }
-      return (await api('/channels', { method: 'POST', data, key: this.createKey })).thread;
-    }
+    if (mode === 'create') return this.create({ title, members: invited });
     if (!channel) throw new Error('Open the channel again.');
     const path = '/threads/' + encodeURIComponent(channel.id);
     if (mode === 'rename') {
-      const result = await api(path, { method: 'PATCH', data: { title } });
+      const result = await api(path, {
+        method: 'PATCH',
+        data: { title, expected_title: channel.title },
+      });
+      if (result.thread?.id !== channel.id || result.thread.title !== title)
+        throw new Error('Couldn’t confirm the new channel name. Check the name and try again.');
       return { ...channel, ...result.thread };
     }
     if (mode === 'add') {
       const result = await api(path + '/members', { method: 'POST', data: { members: invited } });
+      checkInvites(result.members, invited);
       return { ...channel, members: result.members };
     }
 
     if (mode !== 'delete') throw new Error('Choose a channel action.');
-    const data = { title: channel.title, last_message_seq: channel.last_message_seq ?? null };
-    await api('/channels/' + encodeURIComponent(channel.id), { method: 'DELETE', data });
+    return this.remove(channel);
+  }
+
+  /** @param {Thread} channel */
+  async remove(channel) {
+    const { api } = this.chat;
+    const data = {
+      title: channel.title,
+      revision: channel.revision ?? 0,
+      last_message_seq: channel.last_message_seq ?? null,
+    };
+    const result = await api('/channels/' + encodeURIComponent(channel.id), {
+      method: 'DELETE',
+      data,
+    });
+    if (result.deleted !== true)
+      throw new Error('Couldn’t confirm deletion. Check the channel before trying again.');
     return null;
   }
 
@@ -273,8 +325,34 @@ class ChannelDialog {
     else this.showError(error.message);
   }
 
+  /** @param {string} id @param {()=>boolean} current */
+  async reviewRename(id, current) {
+    try {
+      const result = await this.chat.api(threadMetadataPath(id));
+      if (!current()) return;
+      this.channel = result.thread;
+      this.showError(
+        `This channel is now “${result.thread.title}”. Review your proposed name and save again.`,
+      );
+    } catch (error) {
+      if (current()) this.failed(error);
+    }
+  }
+
+  /** @param {Thread|null} thread @param {Thread|null} channel @param {Mode} mode */
+  confirm(thread, channel, mode) {
+    const { chat } = this;
+    chat.state.channelVersion++;
+    this.dialog.close();
+    if (thread) applyChannel(chat, thread, mode === 'create');
+    else if (channel) {
+      forgetConversation(chat, channel.id);
+      $('#thread-title').focus({ preventScroll: true });
+    }
+    void refresh(chat, true);
+  }
   async commit() {
-    if (this.busy || !this.valid || !this.owner) return;
+    if (!this.canSave) return;
     const { chat, channel, mode } = this,
       { state } = chat;
     const epoch = state.epoch,
@@ -286,16 +364,12 @@ class ChannelDialog {
     try {
       const thread = await this.save();
       if (!current()) return;
-      state.channelVersion++;
-      this.dialog.close();
-      if (thread) applyChannel(chat, thread, mode === 'create');
-      else if (channel) {
-        forgetConversation(chat, channel.id);
-        $('#thread-title').focus({ preventScroll: true });
-      }
-      void refresh(chat, true);
+      this.confirm(thread, channel, mode);
     } catch (error) {
-      if (current()) this.failed(error);
+      if (!current()) return;
+      if (mode === 'rename' && channel && error.code === 'version_conflict')
+        await this.reviewRename(channel.id, current);
+      else this.failed(error);
     } finally {
       if (current()) {
         this.busy = false;
