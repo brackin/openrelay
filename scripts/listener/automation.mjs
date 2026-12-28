@@ -24,6 +24,7 @@ export function parseAutomationFlags(args) {
       throw Error('Duplicate listen option ' + key);
     const option = valued.find((name) => key === '--' + name);
     if (key === '--system') result.system = true;
+    else if (key === '--isolated-workspace') result['isolated-workspace'] = true;
     else if (option) {
       if (!args[i + 1] || args[i + 1].startsWith('--'))
         throw new Error('Missing ' + key + ' value.');
@@ -33,7 +34,7 @@ export function parseAutomationFlags(args) {
   }
   return result;
 }
-const listenUsage = `Use listen install --runtime ${nativeHosts.join('|')} [--workspace DIRECTORY] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.`;
+const listenUsage = `Use listen install --runtime ${nativeHosts.join('|')} [--workspace DIRECTORY | --isolated-workspace] [--every 30m] [--manager auto|systemd|process] [--system], --runner-file FILE for other runtimes, status, run, foreground, or remove.`;
 
 /**
  * The listen command.

@@ -61,7 +61,7 @@ const topicStatusColumns = (p: Principal) => `
   (SELECT closed_at FROM closed_topics closed WHERE closed.topic_root_id=root.id) AS closed_at`;
 type TopicQuery = { after: string; limit: number; order: 'asc' | 'desc'; compact: boolean };
 /** A page of a conversation's topic roots with reply and unread status, as `p` may read it. */
-function listTopics(c: Pick<SignedIn, 'env' | 'p'>, threadId: string, query: TopicQuery) {
+export function listTopics(c: Pick<SignedIn, 'env' | 'p'>, threadId: string, query: TopicQuery) {
   const { env, p } = c;
   const after = Number(query.after),
     count = query.limit;

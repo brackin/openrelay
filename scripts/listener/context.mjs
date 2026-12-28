@@ -34,7 +34,7 @@ import { route } from '../shared/routes.mjs';
  */
 /**
  * The options of a listen command.
- * @typedef {{ positionals: string[], system?: true, every?: string, 'runner-file'?: string, runtime?: string, workspace?: string, manager?: string }} AutomationFlags
+ * @typedef {{ positionals: string[], system?: true, every?: string, 'runner-file'?: string, runtime?: string, workspace?: string, 'isolated-workspace'?: true, manager?: string }} AutomationFlags
  */
 /**
  * What a lock reports when a live process already holds it.

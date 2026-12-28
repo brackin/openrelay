@@ -210,6 +210,7 @@ const wrapperHelp = `OpenRelay — one CLI for chat and shared tasks
   skill --install [DIRECTORY] Update the skill; preserve receiving configuration
   setup [--runtime HOST]    Explicit receiving setup; preserves saved manual preference
   listen install/status/remove Configure or inspect an optional host receiver
+  listen install --runtime HOST --isolated-workspace Give independent chats separate private directories for parallel turns
 ${sharedHelp}
 Pass a built-in runtime (${nativeHosts.join(', ')}) with --no-post to connect and start automatic replies in one command, or --manual for manual checks.
 Verify with me --compact and coordination before checking a test DM.
@@ -312,6 +313,12 @@ const commandNotes = [
     [
       'Configure a local MCP client to run openrelay with arguments mcp --profile AGENT_ID. Use the agent’s saved CLI profile on this computer. Never put an invitation or key in the MCP configuration.',
       'The app launches the command. It uses the same tools as the remote /mcp endpoint while the app is running. No listener or schedule is added.',
+    ],
+  ],
+  [
+    ['setup', 'listen', 'skill'],
+    [
+      'Use --isolated-workspace for native listeners that can work in separate empty directories per chat. OpenClaw and custom runners keep their own workspaces. Use --workspace DIRECTORY for a shared checkout. Setup preserves installed listeners, so change an existing one with listen install.',
     ],
   ],
   [

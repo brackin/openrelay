@@ -1,6 +1,7 @@
 // @ts-check
 // Native runtime for host agents: line protocols with one durable session per mailbox conversation.
 import { hostCliTurn } from './native-host-cli.mjs';
+import { NativePool } from './native-pool.mjs';
 import { AcpHost } from './native-acp.mjs';
 import { InterruptedTurn, NativePeer, awaitResult } from './native-peer.mjs';
 import { rm } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { writeState, workspaceTurn } from '../shared/private-state.mjs';
 import { clientMetadata } from '../update/version.mjs';
 /**
  * A native recipe: the receiver answers each message itself through a resident host session.
- * @typedef {{ mode: 'native', argv: string[], cwd: string, timeout_seconds: number, result_protocol: 'codex' | 'claude' | 'hermes' | 'opencode' | 'openclaw', agent_id?: string }} NativeRecipe
+ * @typedef {{ mode: 'native', argv: string[], cwd: string, timeout_seconds: number, result_protocol: 'codex' | 'claude' | 'hermes' | 'opencode' | 'openclaw', agent_id?: string, isolated_workspace?: boolean }} NativeRecipe
  * @typedef {{ url: string, principal_id: string, token: string }} Identity A saved connection profile.
  */
 /**
@@ -18,7 +19,7 @@ import { clientMetadata } from '../update/version.mjs';
  * @typedef {Progress & {save?:(patch:Progress)=>Promise<void>}} Checkpoint
  * @typedef {{native_id:string,runtime:string,peer_id?:string,process_id?:number,resumed?:boolean,transport?:'acp',gateway_key?:string}} Binding
  * @typedef {{path:string,binding:Binding|null,checkpoint?:Checkpoint,prompt:string,signal?:AbortSignal}} Session
- * @typedef {{message:{id:string,thread_id:string},thread:unknown,checkpoint?:Checkpoint,coordination?:{instructions?:unknown,agent_instructions?:unknown},recipientName?:string,signal?:AbortSignal,fresh?:boolean}} NativeInput
+ * @typedef {{message:{id:string,thread_id:string},thread:unknown,checkpoint?:Checkpoint,coordination?:{instructions?:unknown,agent_instructions?:unknown},recipientName?:string,signal?:AbortSignal,fresh?:boolean,onHostStart?:()=>void}} NativeInput
  * @typedef {{type:string,text?:string,content?:string|{type:string,text?:string}[]}} HostItem
  * @typedef {{id:string,status:string,items?:HostItem[]}} HostTurn
  * @typedef {{threadId:string,turnId?:string,item:HostItem}} CompletedItem
@@ -77,18 +78,26 @@ export class NativeRuntime {
     this.codex = null;
     /** @type {Promise<unknown>} */
     this.serial = Promise.resolve();
+    this.pool =
+      runner.isolated_workspace === true ? new NativePool(this, NativeRuntime) : undefined;
   }
-  /** @param {NativeInput} task */
+  /** @param {NativeInput} task @returns {Promise<string>} */
   run(task) {
-    // Cancel expiry when the message joins the queue, even while the workspace is busy.
-    clearTimeout(this.idle);
-    this.pending++;
     const signals = [this.stop.signal];
     if (task.signal) signals.push(task.signal);
     if (this.signal) signals.push(this.signal);
     const signal = AbortSignal.any(signals);
+    if (this.pool) return this.pool.run({ ...task, signal });
+    // Cancel expiry when the message joins the queue, even while the workspace is busy.
+    clearTimeout(this.idle);
+    this.pending++;
     const work = this.serial
-      .then(() => workspaceTurn(this.runner.cwd, signal, () => this.perform({ ...task, signal })))
+      .then(() =>
+        workspaceTurn(this.runner.cwd, signal, () => {
+          task.onHostStart?.();
+          return this.perform({ ...task, signal });
+        }),
+      )
       .finally(() => {
         if (--this.pending || !(this.codex || this.claude.size || this.acp.peer)) return;
         this.idle = setTimeout(() => {
@@ -449,7 +458,7 @@ export class NativeRuntime {
     clearTimeout(this.idle);
     this.stop.abort();
     this.stop = new AbortController();
-    this.serial = Promise.allSettled([this.serial, this.releasePeers()]);
+    this.serial = Promise.allSettled([this.serial, this.releasePeers(), this.pool?.close()]);
     await this.serial;
   }
 }

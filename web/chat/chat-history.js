@@ -10,7 +10,7 @@ import { METADATA_BATCH_SIZE, metadataIds } from '../messages/message-metadata.j
 import { readTranscript } from './chat-edits.js';
 import { applyNewerEdit, loadPages } from './paged-feed.js';
 import { $$, $ } from '../shared/dom.js';
-import { PAGE_SIZE, stillOpen, viewingChat } from './chat-state.js';
+import { PAGE_SIZE, paused, stillOpen, viewingChat } from './chat-state.js';
 import { absorbThread } from './chat-people.js';
 import { setHistoryStatus } from './chat-dom.js';
 import { firstRowBelow } from './chat-scroll.js';
@@ -19,8 +19,35 @@ import { isClosed, applyClosure } from './thread-closing.js';
 import { renderHeading } from './chat-heading.js';
 import { renderBranch, renderFeed, renderReplyCount } from './chat-transcript.js';
 
-/** @param {Chat} chat @param {PageMode} [mode] @param {AbortSignal} [signal] */
-export async function loadFeed(chat, mode = 'latest', signal) {
+// A loaded view can ask for its next pages in the counter request. Explicit
+// reconciliation, initial loads and navigation still use the ordinary page URLs.
+/** @param {import('./paged-feed.js').PagedHistory} view */
+const settledHistory = (view) => view.loaded && !view.busy;
+/** @param {ChatState} state */
+export function transcriptHint(state) {
+  const { feed, branch, changes } = state;
+  if (
+    !viewingChat(state) ||
+    paused() ||
+    !settledHistory(feed) ||
+    !feed.threadId ||
+    (branch && !settledHistory(branch)) ||
+    !changes
+  )
+    return;
+  return String(
+    new URLSearchParams({
+      messages: String(changes.messages),
+      memberships: String(changes.memberships),
+      thread_id: feed.threadId,
+      after: String(feed.latestSeq),
+      ...(branch ? { topic_id: branch.root.id, reply_after: String(branch.latestSeq) } : {}),
+    }),
+  );
+}
+
+/** @param {Chat} chat @param {PageMode} [mode] @param {{signal?: AbortSignal,first?: unknown}} [options] */
+export async function loadFeed(chat, mode = 'latest', { signal, first } = {}) {
   const { state } = chat;
   if (!viewingChat(state)) return true;
   const feed = state.feed,
@@ -36,6 +63,7 @@ export async function loadFeed(chat, mode = 'latest', signal) {
     list: $('#messages'),
     more: $('button#more-messages'),
     pageSize: PAGE_SIZE,
+    first,
     valid,
     initial: () => setHistoryStatus('Loading messages…', true),
     request: (query) =>
@@ -46,7 +74,7 @@ export async function loadFeed(chat, mode = 'latest', signal) {
           : team
             ? '/team?' + query
             : `/threads/${encodeURIComponent(threadId)}/topics?${query}`,
-        signal,
+        { signal },
       ),
     accept: (result) => {
       // Only Team and DM history include a current roster. The independent sidebar
@@ -62,8 +90,8 @@ export async function loadFeed(chat, mode = 'latest', signal) {
     },
   });
 }
-/** @param {Chat} chat @param {PageMode} [mode] @param {AbortSignal} [signal] */
-export async function loadBranch(chat, mode = 'latest', signal) {
+/** @param {Chat} chat @param {PageMode} [mode] @param {{signal?: AbortSignal,first?: unknown}} [options] */
+export async function loadBranch(chat, mode = 'latest', { signal, first } = {}) {
   const { state } = chat;
   const branch = state.branch;
   if (!state.me || !branch) return true;
@@ -73,9 +101,10 @@ export async function loadBranch(chat, mode = 'latest', signal) {
     list: $('#topic-messages'),
     more: $('button#more-replies'),
     pageSize: PAGE_SIZE,
+    first,
     valid,
     request: (query) =>
-      readTranscript(chat, `/topics/${encodeURIComponent(branch.root.id)}?${query}`, signal),
+      readTranscript(chat, `/topics/${encodeURIComponent(branch.root.id)}?${query}`, { signal }),
     accept: (result) => {
       if (result.thread_id !== state.selected || result.root?.id !== branch.root.id)
         throw Object.assign(new Error('This thread is in another conversation.'), { status: 404 });

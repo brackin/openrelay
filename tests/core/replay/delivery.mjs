@@ -72,6 +72,33 @@ async function callback(f) {
 }
 
 export const cases = {
+  'POST /receiver/next': async (t, twice) => {
+    const f = await conversationFixture(t);
+    const first = await f.createMessage({ to: [f.a.id] }, f.owner);
+    await f.createMessage({ to: [f.a.id] }, f.owner);
+    const body = { holder: crypto.randomUUID(), attempt: crypto.randomUUID() };
+    const pair = await twice(() => f.call('/receiver/next', { body }));
+    assert.deepEqual(
+      pair.map((r) => r.status),
+      [200, 200],
+    );
+    assert.deepEqual(pair.map((r) => r.data.state).sort(), ['claimed', 'recover']);
+    const winner = pair.find((r) => r.data.state === 'claimed').data;
+    assert.equal(winner.message.id, first.id);
+    assert.equal(f.db.prepare('SELECT fence FROM receiver_leases').get().fence, winner.fence);
+    for (const table of ['delivery_turns', 'message_reads'])
+      assert.deepEqual(
+        f.db
+          .prepare('SELECT message_seq FROM ' + table)
+          .all()
+          .map((row) => row.message_seq),
+        [first.seq],
+      );
+    assert.equal(
+      f.db.prepare('SELECT count(*) n FROM deliveries WHERE acked_at IS NOT NULL').get().n,
+      0,
+    );
+  },
   'POST /receiver/claim': async (t, twice) => {
     const f = await conversationFixture(t);
     const msg = await f.createMessage({ to: [f.a.id] }, { key: f.owner.key });

@@ -3,7 +3,7 @@
 
 /**
  * @typedef {Error & { status?: number, code?: string }} ApiError
- * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, expected?: string | number, expectedPrincipal?: string, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
+ * @typedef {{ method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', data?: unknown, key?: string, expected?: string | number, expectedPrincipal?: string, transcript?: string, signal?: AbortSignal, onResponse?: (response: Response) => void }} RequestOptions
  * @typedef {(path: string, options?: RequestOptions) => Promise<any>} Api
  */
 const session = new EventTarget();
@@ -90,7 +90,10 @@ function requestInit(options, principal) {
     cache: 'no-store',
     redirect: 'error',
     signal: requestSignal(signal),
-    headers: requestHeaders(options, principal),
+    headers: {
+      ...requestHeaders(options, principal),
+      ...(options.transcript ? { 'X-OpenRelay-Transcript': options.transcript } : {}),
+    },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   };
 }

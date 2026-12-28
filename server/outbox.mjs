@@ -297,6 +297,17 @@ export class Outbox {
     ignoreInternalWrites(this.db, Number(result.changes));
     return result;
   }
+  // The due scan ran before dispatch. A single-row update can now create an
+  // earlier deadline. Use SQLite's actual result so a lost lease or an idle
+  // row cannot arm a timer, and leave manual drains unscheduled.
+  /** @param {string} sql @param {...any} params */
+  writeDeadline(sql, ...params) {
+    const row = this.db.prepare(sql + ' RETURNING next_attempt_at').get(...params);
+    if (!row) return;
+    ignoreInternalWrites(this.db, 1);
+    const at = row.next_attempt_at;
+    if (this.timer && typeof at === 'number' && Number.isFinite(at)) this.schedule(at);
+  }
   /** Ends the current batch in a resting state, unless another worker holds the row. @param {QueueRow} row @param {string} state @param {number} stamp */
   stop(row, state, stamp) {
     const { table, key, clears, time } = this.transport;
@@ -313,7 +324,7 @@ export class Outbox {
   /** A recovered, uncertain batch was handled elsewhere: give newer mail a fresh event without retrying the old one. Keep the quota and cooldown. @param {QueueRow} row @param {number} stamp */
   retire(row, stamp) {
     const { table, key, clears, time } = this.transport;
-    this.write(
+    this.writeDeadline(
       `UPDATE ${table} SET ${clears},attempts=0,state='queued',next_attempt_at=MAX(?,cooldown_until),lease_id=NULL,lease_until=NULL,updated_at=?
       WHERE ${key}=? AND event_id IS ? AND batch_seq IS ? AND (lease_id IS NULL OR lease_until<=?)`,
       stamp + COALESCE_MS,
@@ -363,7 +374,7 @@ export class Outbox {
   /** Moves the next attempt, and sets a state when given one, unless another worker holds the row. @param {QueueRow} row @param {Deferral} deferral @param {number} stamp */
   defer(row, { state, until }, stamp) {
     const { table, key, time } = this.transport;
-    this.write(
+    this.writeDeadline(
       `UPDATE ${table} SET state=COALESCE(?,state),next_attempt_at=?,lease_id=NULL,lease_until=NULL,updated_at=?
       WHERE ${key}=? AND (lease_id IS NULL OR lease_until<=?)`,
       state,
@@ -427,7 +438,7 @@ export class Outbox {
       finished = this.clock(),
       status = attempt.status;
     if (accepted(status)) {
-      this.write(
+      this.writeDeadline(
         `UPDATE ${table} SET accepted_seq=MAX(accepted_seq,?),state=CASE WHEN target_seq>? THEN 'queued' ELSE 'accepted' END,
         ${clears},attempts=0,lease_id=NULL,lease_until=NULL,next_attempt_at=CASE WHEN target_seq>? THEN MAX(?,cooldown_until) ELSE NULL END,
         last_accepted_at=?,last_http_status=?,updated_at=? WHERE ${key}=? AND lease_id=?`,
@@ -455,7 +466,7 @@ export class Outbox {
       return;
     }
     const final = this.refused(attempt) || current.attempts >= MAX_ATTEMPTS;
-    this.write(
+    this.writeDeadline(
       `UPDATE ${table} SET state=?,lease_id=NULL,lease_until=NULL,next_attempt_at=?,last_http_status=?,updated_at=?
       WHERE ${key}=? AND lease_id=?`,
       final ? 'failed' : 'retrying',

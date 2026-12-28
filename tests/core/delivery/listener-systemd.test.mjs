@@ -443,3 +443,38 @@ test('systemd failures stop install and remove at the failing step with the docu
   ]);
   assert.equal((await f.run(['listen', 'remove'])).code, 0);
 });
+
+test(
+  'native isolated workspaces survive setup and reinstall until an explicit switch',
+  { timeout: 90000 },
+  async (t) => {
+    const f = await fixture(t);
+    const env = {
+      OPENRELAY_CODEX_CLI: process.execPath,
+      OPENRELAY_SKILL_DIRECTORY: join(f.root, 'skill'),
+    };
+    const install = (...args) =>
+      f.run(['listen', 'install', '--runtime', 'codex', '--manager', 'systemd', ...args], env);
+    const recipe = async () => JSON.parse(await readFile(join(f.state, 'runner.json'), 'utf8'));
+    const setup = await f.run(['setup', '--isolated-workspace', '--runtime', 'codex'], env);
+    assert.equal(setup.code, 0, setup.error);
+    assert.equal(setup.json.listener.installed, true);
+    const first = await recipe();
+    assert.equal(first.isolated_workspace, true);
+    assert.equal(dirname(first.cwd), join(f.root, '.openrelay-workspaces'));
+    assert.equal((await stat(first.cwd)).mode & 0o777, 0o700);
+    assert.deepEqual(await readdir(first.cwd), []);
+    assert.equal((await install()).code, 0);
+    assert.deepEqual(await recipe(), first);
+    const normal = await install('--workspace', f.root);
+    assert.equal(normal.code, 0, normal.error);
+    assert.equal((await recipe()).cwd, f.root);
+    assert.equal((await recipe()).isolated_workspace, undefined);
+    const saved = await f.run(['setup', '--runtime', 'codex', '--isolated-workspace'], env);
+    assert.equal(saved.code, 0, saved.error);
+    assert.equal((await install()).code, 0);
+    assert.equal((await recipe()).cwd, f.root);
+    assert.equal((await install('--isolated-workspace')).code, 0);
+    assert.deepEqual(await recipe(), first);
+  },
+);

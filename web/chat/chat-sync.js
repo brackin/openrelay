@@ -21,7 +21,7 @@ import { absorbPeople, absorbThread, threadMetadataPath } from './chat-people.js
 import { refreshActivity, refreshPresence } from './chat-presence.js';
 import { clearError, showLoadFailure } from './chat-dom.js';
 import { loadThreadPage, refreshThreadList, renderSidebar } from './chat-sidebar.js';
-import { loadBranch, loadFeed, refreshRootStatus } from './chat-history.js';
+import { loadBranch, loadFeed, refreshRootStatus, transcriptHint } from './chat-history.js';
 import {
   forgetConversation,
   leaveTranscript,
@@ -33,12 +33,27 @@ import { resolveAgentLink } from './chat-agent-links.js';
 import { openPending } from './chat-jumps.js';
 import { refreshWorking } from './chat-working.js';
 import { refreshQuestions } from '../inbox/owner-questions.js';
-import { refreshEdits } from './chat-edits.js';
+import { readTranscript, refreshEdits } from './chat-edits.js';
 
-// A healthy live stream only needs an occasional check; otherwise check often.
+// A proxy can keep sending heartbeats after losing a change event. Limit
+// the extra checks to a short period in the view where the user just posted.
+/** @param {ChatState} state @param {NonNullable<ChatState['awaitingReply']>} sent */
+function stillWaiting(state, sent) {
+  if (!viewingChat(state) || sent.selection !== state.selection) return false;
+  if (sent.topic) return sent.topic === state.branch?.root.id && state.branch.latestSeq <= sent.seq;
+  return state.feed.latestSeq <= sent.seq;
+}
 /** @param {Chat} chat */
-export function liveInterval({ liveUpdates }) {
-  return liveUpdates.status().healthy ? LIVE_RECONCILE_INTERVAL : CHANGE_INTERVAL;
+export function liveInterval({ liveUpdates, state }) {
+  if (!liveUpdates.status().healthy) return CHANGE_INTERVAL;
+  const sent = state.awaitingReply;
+  if (!sent) return LIVE_RECONCILE_INTERVAL;
+  const age = performance.now() - sent.started;
+  if (!stillWaiting(state, sent) || age >= 45000) {
+    state.awaitingReply = null;
+    return LIVE_RECONCILE_INTERVAL;
+  }
+  return age < 1500 ? 600 : CHANGE_INTERVAL;
 }
 /** @param {ChatState} state */
 export function stopLive(state) {
@@ -286,14 +301,19 @@ async function syncRead(state, run) {
   }
 }
 // The opening snapshot starts before /me. Only the sign-in that consumes it can report a failure.
-/** @param {Chat} chat */
-export function requestChanges({ api, state }) {
-  return syncRead(state, (signal) =>
-    api('/browser/changes', { signal }).then(
-      (snapshot) => ({ snapshot }),
+/** @param {Chat} chat @param {Sync} [sync] */
+export function requestChanges(chat, sync) {
+  const hint = sync && !sync.forced ? transcriptHint(chat.state) : undefined;
+  return syncRead(chat.state, (signal) => {
+    const path = '/browser/changes';
+    const read = hint
+      ? readTranscript(chat, path, { signal, transcript: hint })
+      : chat.api(path, { signal });
+    return read.then(
+      ({ transcript, ...snapshot }) => ({ snapshot, transcript, hint }),
       (error) => ({ error }),
-    ),
-  );
+    );
+  });
 }
 /** @typedef {ReturnType<typeof requestChanges>} ChangesRequest */
 // What changed since the last snapshot kept: whether the open transcripts need loading (always
@@ -311,7 +331,21 @@ function snapshotChanges(state, snapshot, { forced, listed }) {
 function pendingReady(state) {
   return viewingChat(state) && Boolean(state.pending) && state.feed.loaded;
 }
-/** @typedef {{ epoch: number, same: () => boolean, forced: boolean }} Sync */
+/** @typedef {{ epoch: number, started: number, same: () => boolean, forced: boolean }} Sync */
+// Estimate presentation at the first task after the next visible frame. Keep
+// one sample in the timeline and expose each update to PerformanceObserver.
+/** @param {ChatState} state @param {Sync} sync */
+function measurePaint(state, sync) {
+  if (paused() || !sync.same() || !viewingChat(state)) return;
+  requestAnimationFrame(() =>
+    setTimeout(() => {
+      if (paused() || !sync.same() || !viewingChat(state)) return;
+      const name = 'openrelay.sync-to-paint';
+      performance.clearMeasures(name);
+      performance.measure(name, { start: sync.started });
+    }, 0),
+  );
+}
 // Starts a sync: it owns the timer until it ends, and takes the forced sync asked for so far.
 /** @param {ChatState} state @returns {Sync} */
 function beginSync(state) {
@@ -319,6 +353,7 @@ function beginSync(state) {
   state.syncing = true;
   state.changeQueued = false;
   const sync = {
+    started: performance.now(),
     epoch: state.epoch,
     same: stillOpen(state, { thread: true }),
     forced: state.forceSync,
@@ -380,15 +415,36 @@ async function syncSteps(chat, sync, changes) {
     return true;
   }
   if ('error' in result) throw result.error;
-  return applySnapshot(chat, sync, result.snapshot);
+  const { snapshot, transcript, hint } = result;
+  // A directory refresh can change selection or outlive an edit to these pages.
+  const metadataFresh = needsDirectory(chat.state, snapshot);
+  const pages =
+    transcript && hint && !metadataFresh && sync.same() && hint === transcriptHint(chat.state)
+      ? transcript
+      : undefined;
+  return applySnapshot(chat, sync, { snapshot, metadataFresh, pages });
+}
+/** @typedef {{feed?: unknown, branch?: unknown}} TranscriptPages */
+/** @param {Chat} chat @param {Sync} sync @param {TranscriptPages} [pages] */
+async function syncTranscripts(chat, sync, pages) {
+  const { state } = chat;
+  const size = () => state.feed.items.size + (state.branch?.items.size ?? 0);
+  const before = size();
+  const results = await syncRead(state, (signal) =>
+    Promise.allSettled([
+      loadFeed(chat, 'latest', { signal, first: pages?.feed }),
+      loadBranch(chat, 'latest', { signal, first: pages?.branch }),
+    ]),
+  );
+  if (results && before < size()) measurePaint(state, sync);
+  return results;
 }
 // Bootstrap the roster, reload changed transcripts, then open a pending link.
 // Resolves to whether everything loaded, or false once a newer sign-in has replaced it.
-/** @param {Chat} chat @param {Sync} sync @param {Changes} snapshot */
-async function applySnapshot(chat, sync, snapshot) {
+/** @param {Chat} chat @param {Sync} sync @param {{snapshot: Changes, metadataFresh:boolean, pages?: TranscriptPages}} data */
+async function applySnapshot(chat, sync, { snapshot, metadataFresh, pages }) {
   const { state } = chat;
   const { epoch, forced } = sync;
-  const metadataFresh = needsDirectory(state, snapshot);
   // Bootstrap already requests the first activity page after this snapshot. If a change
   // arrives during that request, the next snapshot still advances the list's counters.
   const listed = metadataFresh && (await refreshMetadata(chat));
@@ -397,9 +453,7 @@ async function applySnapshot(chat, sync, snapshot) {
   if (threads) refreshThreadList(chat);
   let complete = true;
   if (content) {
-    const results = await syncRead(state, (signal) =>
-      Promise.allSettled([loadFeed(chat, 'latest', signal), loadBranch(chat, 'latest', signal)]),
-    );
+    const results = await syncTranscripts(chat, sync, pages);
     if (epoch !== state.epoch) return false;
     if (!results) {
       state.forceSync ||= forced;
@@ -422,7 +476,7 @@ async function applySnapshot(chat, sync, snapshot) {
 function nextSyncDelay(chat, success) {
   const { state } = chat;
   if (!success) return state.retryDelay;
-  if (state.changeQueued || state.forceSync) return 80;
+  if (state.changeQueued || state.forceSync) return 0;
   if (state.threadListDirty) return CHANGE_INTERVAL;
   return liveInterval(chat);
 }
@@ -447,7 +501,7 @@ export async function refresh(chat, force = false, opening) {
   const sync = beginSync(state);
   let success = false;
   try {
-    success = await syncSteps(chat, sync, opening ?? requestChanges(chat));
+    success = await syncSteps(chat, sync, opening ?? requestChanges(chat, sync));
   } catch (error) {
     if (sync.epoch !== state.epoch) return;
     syncFailed(chat, error);

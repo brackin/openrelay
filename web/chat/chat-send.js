@@ -36,6 +36,22 @@ function addPosted(items, message) {
   else items.set(message.id, message);
   return !existing;
 }
+/** @param {ChatState} state @param {Message} message */
+function watchForReply(state, message) {
+  if (message.thread_id !== state.feed.threadId) return;
+  const topic = state.branch?.root.id;
+  const inTopic = topic && topic === message.topic_root_id;
+  if (!inTopic && !inFeed(state, message)) return;
+  if (state.awaitingReply && state.awaitingReply.seq > message.seq) return;
+  state.awaitingReply = {
+    seq: message.seq,
+    started: performance.now(),
+    selection: state.selection,
+    topic: inTopic ? topic : undefined,
+  };
+  // A send confirmation can race an older snapshot, even with no live hint.
+  if (state.syncing) state.changeQueued = true;
+}
 // Shows a message this page just posted in its transcript, then syncs. The change snapshot
 // already marks the new message, so the sync reloads what it touched without forcing everything
 // else (directory, task cards) to load again.
@@ -50,6 +66,7 @@ export function receivePostedMessage(chat, message) {
     const added = addPosted(state.branch.items, message);
     renderBranch(chat, { added });
   }
+  if (message) watchForReply(state, message);
   void refresh(chat);
 }
 /**

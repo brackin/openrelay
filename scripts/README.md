@@ -62,15 +62,17 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
 | `listener/native-acp.mjs` | Connects to Hermes, OpenCode or a local OpenClaw Gateway over ACP, binds conversations and assembles the final reply. |
 | `listener/native-host-cli.mjs` | Runs legacy one-shot commands when ACP is unavailable and preserves existing local OpenClaw sessions. |
-| `listener/native-mailbox.mjs` | Drains the receiver mailbox under a lease: runs each message through the engine, fsyncs the result, then ACKs. |
+| `listener/native-mailbox.mjs` | Binds claims to receipts and saves results before delivery. Supports a keyed final reply with a matching ACK and ordinary mailbox recovery. |
 | `listener/native-peer.mjs` | Manages the resident agent process, correlates JSON-lines requests and waits for a turn to finish or time out. |
+| `listener/native-pool.mjs` | Routes isolated chats to private directories and serial workers, keeping up to four warm. |
 | `listener/native-runtime.mjs` | Serializes turns, manages Codex and Claude workers, and releases idle workers after 15 minutes. |
 | `listener/native-session.mjs` | Builds the per-conversation binding path and prompt and records the checkpoint before sending a turn. |
+| `listener/native-watch.mjs` | Saves each pickup attempt, checks the connection and fence before dispatch, and records timing for up to two concurrent chats. |
 | `listener/process.mjs` | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
-| `listener/recipes.mjs` | Defines native and custom runners, checks their configuration before install and validates runtime events. Only generic diagnostics survive validation. |
+| `listener/recipes.mjs` | Validates native and custom runners and prepares the private per-agent root for `--isolated-workspace`. Only generic diagnostics survive validation. |
 | `listener/status.mjs` | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |
 | `listener/units.mjs` | The systemd host scheduler: unit files, `systemctl` calls to start, stop and delete them, and the timer state status reports. |
-| `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, the delivery loop that opens the outbound SSE wake stream and runs requested checks with backoff. |
+| `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, which waits for native deliveries via `POST /api/v1/receiver/next` or uses SSE hints and scheduled checks. |
 
 ### Shared client code
 

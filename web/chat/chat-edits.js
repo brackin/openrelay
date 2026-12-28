@@ -8,20 +8,29 @@ import { renderBranch, renderFeed } from './chat-transcript.js';
 
 /** @typedef {{ id: string, thread_id?: string, content: unknown, edited_at: string }} Edit */
 
+/** @param {any} page @param {Map<string,Edit>} pending */
+function mergeEdits(page, pending) {
+  if (!page) return;
+  for (const message of (page.topics ?? page).items)
+    applyNewerEdit(message, pending.get(message.id));
+  if (page.root) applyNewerEdit(page.root, pending.get(page.root.id));
+}
+
 // A read can already have captured the old text of a message we haven't loaded yet.
 // Keep edits for that request only. Navigation and errors release its buffer too.
-/** @param {Chat} chat @param {string} path @param {AbortSignal} [signal] */
-export async function readTranscript({ state, api }, path, signal) {
+/** @param {Chat} chat @param {string} path @param {{signal?: AbortSignal,transcript?: string}} [options] */
+export async function readTranscript({ state, api }, path, options = {}) {
   const { reads } = state.edits;
   /** @type {Map<string,Edit>} */
   const pending = new Map();
   reads.add(pending);
   try {
-    const result = await api(path, { signal });
+    const result = await api(path, options);
     if (pending.size) {
-      for (const message of (result.topics ?? result).items)
-        applyNewerEdit(message, pending.get(message.id));
-      if (result.root) applyNewerEdit(result.root, pending.get(result.root.id));
+      if (options.transcript) {
+        mergeEdits(result.transcript?.feed, pending);
+        mergeEdits(result.transcript?.branch, pending);
+      } else mergeEdits(result, pending);
     }
     return result;
   } finally {

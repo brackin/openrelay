@@ -24,10 +24,16 @@ import {
   refuse,
   reply,
   type Operation,
+  type SignedIn,
 } from '../operations';
 import { unreadRange } from './unread-range';
 import { messageId, messageIdList, messageIdsDocs } from './read-receipts';
-import { decimal, id, Ok } from '../api-schemas';
+import { decimal, id, Ok, Thread, ThreadPage, TopicPage, TopicBranch } from '../api-schemas';
+import { findRoot, findThread, threadMetadata } from '../conversations/conversation-access';
+import { teamEnrollmentPending, TEAM_THREAD_ID } from '../conversations/channels';
+import { listTopics } from '../conversations/team';
+import { threadHistory } from '../conversations/thread-routes';
+import { topicPage } from '../conversations/topics';
 import { BrowserUnreadConversation } from '../status-schemas';
 
 const listRefusal = {
@@ -60,11 +66,67 @@ const readCursor =
 const isUnread = `m.sender_id<>? AND NOT EXISTS(
   SELECT 1 FROM browser_message_reads r WHERE r.message_seq=m.seq AND r.principal_id=?)`;
 
+// A hint can save the second round trip for an already open chat. Never enroll
+// Team or make a stale selection fail the counter read. The usual page routes
+// handle changes of membership, missing views and pagination beyond this batch.
+const sequence = decimal.refine((value) => Number.isSafeInteger(Number(value)));
+const viewHint = z.object({
+  messages: decimal,
+  memberships: decimal,
+  thread_id: id,
+  after: sequence,
+  topic_id: id.optional(),
+  reply_after: sequence.optional(),
+});
+function changedView(
+  { request, env }: SignedIn,
+  changed: { messages: string; memberships: string },
+) {
+  const hint = request.headers.get('X-OpenRelay-Transcript');
+  if (hint === null || hint.length > 1024) return;
+  const parsed = viewHint.safeParse(Object.fromEntries(new URLSearchParams(hint)));
+  if (!parsed.success) return;
+  const view = parsed.data;
+  if (changed.messages === view.messages || changed.memberships !== view.memberships) return;
+  if ((view.topic_id === undefined) !== (view.reply_after === undefined)) return;
+  if (view.thread_id === TEAM_THREAD_ID && teamEnrollmentPending(env)) return;
+  return view;
+}
+function activeTranscript(c: SignedIn, changed: { messages: string; memberships: string }) {
+  const view = changedView(c, changed);
+  if (!view) return;
+  const { env, p } = c;
+  const team = view.thread_id === TEAM_THREAD_ID;
+  const thread = findThread(env, view.thread_id, p);
+  if (!thread) return;
+  const query = { after: view.after, order: 'asc', limit: 30, compact: false } as const;
+  let branch;
+  if (view.topic_id !== undefined && view.reply_after !== undefined) {
+    const root = findRoot(env, view.topic_id, p);
+    if (root?.thread_id !== thread.id) return;
+    branch = topicPage(c, root, { ...query, after: view.reply_after });
+  }
+  if (thread.kind === 'direct')
+    return {
+      feed: { thread: threadMetadata(c, thread, false), ...threadHistory(c, thread.id, query) },
+      branch,
+    };
+  const topics = listTopics(c, thread.id, query);
+  return { feed: team ? { thread: threadMetadata(c, thread, false), topics } : topics, branch };
+}
+
 const changes = operation({
   method: 'GET',
   path: '/browser/changes',
   auth: 'browser',
-  summary: 'Check browser-visible changes without message bodies',
+  summary: 'Check browser-visible changes and optionally refresh the open chat',
+  headers: {
+    'X-OpenRelay-Transcript': {
+      schema: z.string().max(1024),
+      description:
+        'Optional URL-encoded fields: prior messages and memberships cursors, thread_id and after, plus topic_id and reply_after for an open topic. On a message change, transcript may include the first ascending page for each (up to 30 items per page). If omitted, use the normal page routes.',
+    },
+  },
   description:
     'Valid owner/human browser session cookie only. Any Authorization header is refused, including a bearer session token. ' +
     'Anonymous/invalid credentials return 401; agent/access-key requests or a supplied mismatched Origin return 403. ' +
@@ -78,6 +140,12 @@ const changes = operation({
     'Visible browser clients compare cursors, fetch bounded changed views, back off on failures and retain a fallback refresh; ' +
     'this is polling, not a stream or an agent wake trigger.',
   responses: z.object({
+    transcript: z
+      .object({
+        feed: z.union([z.object({ thread: Thread, topics: TopicPage }), ThreadPage, TopicPage]),
+        branch: TopicBranch.optional(),
+      })
+      .optional(),
     messages: changeCursor,
     reads: changeCursor,
     threads: changeCursor,
@@ -107,9 +175,14 @@ const changes = operation({
         'Opaque equality-only token for currently readable task revisions and access. No bodies, sequence or read markers.',
       ),
   }),
-  run({ env, p }) {
+  run(c) {
+    const { env, p } = c;
     const changed = changeSummary(env.DB, p.id);
-    return reply({ ...changed, tasks: taskChangeToken(env.DB, p.id) });
+    return reply({
+      ...changed,
+      tasks: taskChangeToken(env.DB, p.id),
+      transcript: activeTranscript(c, changed),
+    });
   },
 });
 

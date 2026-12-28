@@ -1,10 +1,12 @@
 // @ts-check
 // listen foreground and listen watch. Foreground supervises a process-managed listener under
 // supervisor-lock.json. Installed units and the supervisor run listen watch beside the periodic
-// timer or supervisor tick, under realtime-lock.json. It opens the optional outbound SSE wake
+// timer or supervisor tick, under realtime-lock.json. Native listeners use waiting pickup.
+// Independent listeners and older servers use the optional outbound SSE wake
 // stream (GET /api/v1/receiver/events) and runs a check whenever one is requested (a timer
 // check forwarded to its native runtime, or an SSE wake hint), retrying failures with backoff.
 import { supervise, serveChecks } from './process.mjs';
+import { watchNative } from './native-watch.mjs';
 import { NativeRuntime } from './native-runtime.mjs';
 import { InterruptedTurn } from './native-peer.mjs';
 import { startEventStream } from './event-stream.mjs';
@@ -78,6 +80,18 @@ async function residentRuntime(ctx, runnerFile, signal) {
       })
     : null;
 }
+// Once receipt recovery clears the mailbox, resume waiting on the same
+// warm engine. An older server or unresolved interruption uses SSE.
+/** @param {ListenerContext} ctx @param {NativeRuntime} engine @param {()=>Promise<any>} check */
+async function receive(ctx, engine, check) {
+  const stop = engine.signal;
+  if (!stop) return;
+  while (!stop.aborted && (await watchNative(ctx, engine, stop))) {
+    if (stop.aborted) return;
+    const result = await check().catch(() => null);
+    if (!result?.success) return;
+  }
+}
 /**
  * listen watch. `runCheck` runs one listen run check in this process; it reads the profile and
  * settings again, and a native recipe's check uses this watch's resident runtime.
@@ -95,28 +109,34 @@ export async function watch(ctx, runCheck) {
     const engine = await residentRuntime(ctx, settings.runner_file, controller.signal);
     const delivery = deliveries(controller.signal, () => runCheck(engine));
     const stopHost = engine ? await serveChecks(ctx.root, delivery.request) : null;
-    const stream = startEventStream({
-      identity: ctx.identity,
-      env: ctx.env,
-      signal: controller.signal,
-      onWork: delivery.request,
-      onIssue: (issue) =>
-        writeState(ctx.at('stream.json'), {
-          principal_id: ctx.identity.principal_id,
-          url: ctx.identity.url,
-          issue,
-        }),
-    });
+    let stream;
     // Keep the resident watch process alive until SIGTERM/SIGINT even when SSE is unsupported
     // or disabled and no native runtime socket holds a ref'd handle.
     const keepAlive = setInterval(() => {}, 60000);
     try {
+      if (engine && ctx.env.OPENRELAY_EVENT_STREAM !== '0') {
+        await receive(ctx, engine, () => runCheck(engine));
+        if (controller.signal.aborted) return { stopped: true };
+        delivery.request();
+      }
+      stream = startEventStream({
+        identity: ctx.identity,
+        env: ctx.env,
+        signal: controller.signal,
+        onWork: delivery.request,
+        onIssue: (issue) =>
+          writeState(ctx.at('stream.json'), {
+            principal_id: ctx.identity.principal_id,
+            url: ctx.identity.url,
+            issue,
+          }),
+      });
       await delivery.run();
       return { stopped: true };
     } finally {
       clearInterval(keepAlive);
       controller.abort();
-      await stream.close();
+      await stream?.close();
       await stopHost?.();
       await engine?.close();
       process.removeListener('SIGTERM', stop);

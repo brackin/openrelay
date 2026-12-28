@@ -172,7 +172,7 @@ function canRelease({ action, item, attempt }: Claim, message: Delivery) {
   );
 }
 
-function claim(c: SignedIn, request: Claim): ClaimState {
+export function claim(c: SignedIn, request: Claim): ClaimState {
   const { item, attempt } = request;
   const db = c.env.DB,
     recipient = c.p.id;

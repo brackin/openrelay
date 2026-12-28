@@ -1,6 +1,7 @@
 // @ts-check
 // Shared delivery primitives: the one atomic private JSON writer (mode 0600), private runtime
 // directories, and the retry backoff and abortable pause every delivery loop uses.
+import { watch } from 'node:fs';
 import { readFile, mkdir, open, rename, rm, link, lstat, chmod, realpath } from 'node:fs/promises';
 import { dirname, join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -29,14 +30,26 @@ export async function readState(path, fallback = null) {
  * @param {unknown} value JSON-serializable state.
  * @param {{ indent?: number, createOnly?: boolean, beforePublish?:()=>Promise<void> }} [options] `createOnly` fails with EEXIST rather than replace a file.
  */
-export async function writeState(path, value, { indent, createOnly = false, beforePublish } = {}) {
+export function writeState(path, value, options = {}) {
+  return publish(path, value, options);
+}
+
+// A PID lock must be atomic for live readers, but it doesn't need to survive
+// a reboot. Only publishLock can select that path. Receipts stay durable.
+/** @param {string} path @param {unknown} value
+ * @param {NonNullable<Parameters<typeof writeState>[2]> & {pidLock?:boolean}} options */
+async function publish(
+  path,
+  value,
+  { indent, createOnly = false, beforePublish, pidLock = false },
+) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = path + '.' + randomUUID() + '.tmp';
   let file;
   try {
     file = await open(temporary, 'wx', 0o600);
     await file.writeFile(JSON.stringify(value, null, indent) + '\n');
-    await file.sync();
+    if (!pidLock) await file.sync();
     await file.close();
     file = null;
     await beforePublish?.();
@@ -44,7 +57,7 @@ export async function writeState(path, value, { indent, createOnly = false, befo
     else await rename(temporary, path);
     // The directory sync keeps the committed name across host crashes, to the extent the
     // filesystem supports it; it does not turn an ephemeral volume into persistent storage.
-    if (process.platform !== 'win32') {
+    if (!pidLock && process.platform !== 'win32') {
       const directory = await open(dirname(path), 'r');
       try {
         await directory.sync();
@@ -135,7 +148,7 @@ async function ownerRuns(path) {
 async function publishLock(path) {
   while (true) {
     try {
-      await writeState(path, { pid: process.pid }, { createOnly: true });
+      await publish(path, { pid: process.pid }, { createOnly: true, pidLock: true });
       return true;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
@@ -192,6 +205,26 @@ export async function lockCursor(path) {
   }
 }
 
+// A release can come from another process. A change only prompts another
+// exclusive lock attempt. Poll as a fallback for missed events and dead owners.
+/** @param {string} path @param {AbortSignal|undefined} signal */
+async function waitForWorkspace(path, signal) {
+  const change = new AbortController();
+  /** @type {import('node:fs').FSWatcher | undefined} */ let watcher;
+  try {
+    watcher = watch(path, () => change.abort());
+    watcher.on('error', () => watcher?.close());
+  } catch (error) {
+    // The owner released the lock between our attempt and watch registration.
+    if (error.code === 'ENOENT') return;
+  }
+  try {
+    await pause(200, signal ? AbortSignal.any([signal, change.signal]) : change.signal);
+  } finally {
+    watcher?.close();
+  }
+}
+
 // One native turn per checkout, even when two listener processes share it.
 /** @template T @param {string} cwd @param {AbortSignal|undefined} signal @param {()=>Promise<T>} work */
 export async function workspaceTurn(cwd, signal, work) {
@@ -211,7 +244,7 @@ export async function workspaceTurn(cwd, signal, work) {
   while (!release) {
     if (signal?.aborted) throw Error('Receiver stopped before this workspace became available.');
     release = await takeLock(path);
-    if (!release) await pause(200, signal);
+    if (!release) await waitForWorkspace(path, signal);
   }
   try {
     signal?.throwIfAborted();

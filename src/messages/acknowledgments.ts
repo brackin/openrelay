@@ -37,6 +37,7 @@ const acknowledgeMessage = operation({
       return ackMessage(env.DB, params.id, p.id);
     });
     if (ackedAt === null) fail(404, 'not_found', 'Message was not delivered to you.');
+    env.RECEIVER_WAIT?.notify(p.id);
     return reply({ message_id: params.id, acked_at: ackedAt });
   },
 });
@@ -78,6 +79,7 @@ const acknowledgeMessages = operation({
       }
     };
     receiverWrite(c, acknowledge);
+    if (acked.length) env.RECEIVER_WAIT?.notify(p.id);
     return reply({ acked, not_delivered: notDelivered });
   },
   mcp: {

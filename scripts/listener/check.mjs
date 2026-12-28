@@ -27,11 +27,10 @@ import { drain } from './drains.mjs';
 /**
  * Save the first cursor even when it is zero and the inbox has no new chats.
  * @param {ListenerContext} ctx
- * @param {boolean} native
+ * @param {{membership_cursor:string,pending:boolean}} answer
  * @param {string} probePath
  */
-async function observe(ctx, native, probePath) {
-  const answer = await probeMailbox(ctx, native);
+export async function observe(ctx, answer, probePath) {
   const previous = await readJSON(probePath).catch(() => null);
   const next = {
     url: ctx.identity.url,
@@ -52,7 +51,7 @@ async function observe(ctx, native, probePath) {
   };
 }
 /** @param {ListenerContext} ctx @param {RunnerRecipe} runner */
-function checkResident({ nativeEngine: engine, identity }, runner) {
+export function checkResident({ nativeEngine: engine, identity }, runner) {
   // Watch reloads settings on every check, but a resident peer keeps its original
   // credentials, workspace and model configuration until the listener restarts.
   if (
@@ -65,7 +64,7 @@ function checkResident({ nativeEngine: engine, identity }, runner) {
     throw Error('Listener profile or recipe changed. Restart the listener before receiving.');
 }
 /** @param {ListenerContext} ctx @param {CompletedCheck} state */
-async function recordCheck(ctx, state) {
+export async function recordCheck(ctx, state) {
   state.success = !state.error;
   if (state.error) {
     const previous = await readJSON(ctx.paths.status).catch(() => null);
@@ -95,7 +94,7 @@ async function checkMailbox(ctx, runnerFile) {
     checkResident(ctx, runner);
     const { pending, changed, previous, next } = await observe(
       ctx,
-      runner?.mode === 'native',
+      await probeMailbox(ctx, runner?.mode === 'native'),
       probePath,
     );
     /** @type {CompletedCheck} */

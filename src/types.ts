@@ -17,6 +17,14 @@ export interface Env {
   BROWSER_EVENTS?: {
     connect(principal: string, token: string, authorize: () => boolean): Promise<Response>;
   };
+  RECEIVER_WAIT?: {
+    wait(
+      principalId: string,
+      signal: AbortSignal,
+      timeoutMs: number,
+    ): Promise<'work' | 'timeout' | 'closed' | 'busy'>;
+    notify(principalId: string): void;
+  };
   AGENT_EVENTS?: {
     connect(principal: string, token: string, authorize: () => boolean): Promise<Response>;
     notify(recipients: string[]): void;

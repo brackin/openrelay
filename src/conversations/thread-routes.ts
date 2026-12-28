@@ -238,7 +238,7 @@ const renameThread = operation({
   },
 });
 
-function threadHistory(
+export function threadHistory(
   c: SignedIn,
   thread: string,
   query: Parameters<typeof messageHistory>[2] & { compact: boolean },

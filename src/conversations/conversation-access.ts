@@ -1,5 +1,6 @@
 // Conversation read authorization, write-membership checks, member loading and viewer DM titles.
 import { isPrincipal, type Env, type Principal } from '../types';
+import { isMessageRow } from '../store';
 import { fail } from '../security';
 import { exists, literal, many, maybe, num, one, shape, text, type Decoded } from '../db';
 
@@ -34,6 +35,17 @@ export function findThread(env: Env, threadId: string, principal: Principal) {
     isThread,
     `SELECT * FROM threads WHERE id=? AND ${readable}`,
     threadId,
+    ...params,
+  );
+}
+
+export function findRoot(env: Env, rootId: string, p: Principal) {
+  const [readable, params] = readableBy('messages.thread_id', p);
+  return one(
+    env.DB,
+    isMessageRow,
+    `SELECT * FROM messages WHERE id=? AND topic_root_id IS NULL AND reply_to IS NULL AND ${readable}`,
+    rootId,
     ...params,
   );
 }

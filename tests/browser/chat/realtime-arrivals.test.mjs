@@ -125,6 +125,82 @@ browserTest(
   },
 );
 
+browserTest(
+  'a live reply arrives with the change counters and needs no history requests',
+  async ({ page, start, send, muse }) => {
+    const root = await send(muse, 'Current conversation');
+    await start('topic=' + root.id);
+    await page.locator('#topic-root').waitFor();
+    await waitForAppIdle(page);
+    const calls = [];
+    page.on('request', (request) => calls.push(new URL(request.url()).pathname));
+    await page.evaluate(() => performance.clearMeasures('openrelay.sync-to-paint'));
+    const reply = await send(muse, 'Fast reply', { reply_to: root.id });
+    await row(page, reply, '#topic-messages').waitFor({ timeout: 5000 });
+    await page.waitForFunction(
+      () => performance.getEntriesByName('openrelay.sync-to-paint', 'measure').length === 1,
+    );
+    await waitForAppIdle(page);
+    assert.ok(calls.includes('/api/v1/browser/changes'));
+    assert.equal(calls.includes('/api/v1/team'), false);
+    assert.equal(calls.includes('/api/v1/topics/' + root.id), false);
+    assert.equal(await row(page, reply, '#topic-messages').count(), 1);
+  },
+);
+
+browserTest(
+  'the previous conversation’s combined response cannot land in another conversation',
+  async ({ page, owner, start, send, muse }) => {
+    const direct = await send(muse, 'Different chat', { to: [owner.principal.id] });
+    await start();
+    const held = await holdNext(page, '/api/v1/browser/changes');
+    const arrival = await send(muse, 'Team only');
+    try {
+      await held.requested;
+      await conversation(page, direct.thread_id).click();
+      await row(page, direct).waitFor();
+    } finally {
+      held.release();
+    }
+    await waitForAppIdle(page);
+    assert.equal(await row(page, arrival).count(), 0);
+    await page.locator('#team-link').click();
+    await row(page, arrival).waitFor();
+    assert.equal(await row(page, arrival).count(), 1);
+  },
+);
+
+browserTest(
+  'a burst continues the page in the snapshot without replaying its rows',
+  async ({ page, start, send, muse }) => {
+    await start();
+    const held = await holdRequest(page, '**/api/v1/browser/changes');
+    const cursors = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/v1/team') cursors.push(url.searchParams.get('after'));
+    });
+    const arrivals = [];
+    try {
+      arrivals.push(await send(muse, 'First of the burst'));
+      await held.requested;
+      for (let i = 1; i < 31; i++) arrivals.push(await send(muse, 'Burst ' + i));
+    } finally {
+      held.release();
+    }
+    await row(page, arrivals.at(-1)).waitFor();
+    await waitForAppIdle(page);
+    assert.deepEqual(cursors, [String(arrivals[29].seq)]);
+    const seen = await page
+      .locator('#messages .message[data-message]')
+      .evaluateAll((rows) => rows.map((row) => row.dataset.message));
+    assert.deepEqual(
+      seen,
+      arrivals.map((item) => item.id),
+    );
+  },
+);
+
 for (const [drop, stalledRead] of [
   ['offline', 'snapshot'],
   ['stream', 'snapshot'],
@@ -139,6 +215,13 @@ for (const [drop, stalledRead] of [
         snapshots = 0,
         posts = 0;
       const stalled = Promise.withResolvers();
+      // Exercise the standalone history fallback on a server that ignores the hint.
+      if (stalledRead === 'history')
+        await page.route('**/api/v1/browser/changes', (route) => {
+          const headers = { ...route.request().headers() };
+          delete headers['x-openrelay-transcript'];
+          return route.continue({ headers });
+        });
       app.server.prependListener('request', (request, response) => {
         if (request.url.startsWith('/api/v1/browser/events?')) stream = response;
         if (!posts) return;

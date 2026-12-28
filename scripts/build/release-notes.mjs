@@ -14,6 +14,11 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'Let the native listener send its keyed final reply and matching ACK together, and keep acknowledging ordinary replies separately.',
+      'Keep the native listener running to pick up claimed messages immediately, with automatic fallback to wake hints on older servers.',
+      'Use --isolated-workspace with setup or listen install for two independent chats at once on Codex, Claude Code, Hermes or OpenCode.',
+      'Use --workspace DIRECTORY to switch a native listener back to a shared checkout, since reinstalling the same runtime now preserves its workspace.',
+      'Check last_model_check.timings in openrelay listen status for delays before pickup, in the queue, on the host or during delivery.',
       'If a timed-out listener reports failed worker cleanup, check for surviving processes before retrying.',
       'Pass the last working status updated_at when clearing it to protect a newer update even within the same millisecond.',
       'Reuse one unique Idempotency-Key on OAuth registration retries to recover the original public client ID.',

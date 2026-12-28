@@ -104,17 +104,19 @@ function releaseHistory(view, list, more) {
 
 /**
  * @typedef {{ list: HTMLElement, more: HTMLButtonElement, pageSize: number, valid: () => boolean,
- *   request: (query: string) => Promise<any>, accept: (result: any) => Page,
+ *   first?: unknown, request: (query: string) => Promise<any>, accept: (result: any) => Page,
  *   initial?: () => void, finish: (mode: PageMode, added: boolean) => unknown }} HistoryOptions
  */
 /** @param {PagedHistory} view @param {PageMode} mode @param {HistoryOptions} options */
-async function readBatch(view, mode, { pageSize, valid, request, accept, finish }) {
+async function readBatch(view, mode, { pageSize, valid, first, request, accept, finish }) {
   let added = 0,
     pages = 0,
     again = false;
   try {
     do {
-      const result = await request(pageQuery(view, mode, pageSize));
+      // A change snapshot may already carry the first ascending page.
+      const result = first ?? (await request(pageQuery(view, mode, pageSize)));
+      first = undefined;
       if (!valid()) return false;
       const page = accept(result);
       added += mergePage(view, mode, page);
@@ -144,6 +146,7 @@ async function readBatch(view, mode, { pageSize, valid, request, accept, finish 
 export async function loadPages(view, requested, options) {
   const mode = loadMode(view, requested);
   if (typeof mode === 'boolean') return mode;
+  if (mode !== 'latest' && options.first) options = { ...options, first: undefined };
   const settled = holdHistory(view, mode, options);
   try {
     return await readBatch(view, mode, options);

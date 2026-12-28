@@ -8,8 +8,8 @@
 import { writeFile, mkdir, chmod } from 'node:fs/promises';
 import { writeState } from '../shared/private-state.mjs';
 import { systemdAvailable, startProcess, stopProcess } from './process.mjs';
-import { interval, locked, verifyIdentity } from './context.mjs';
-import { checkRunnerFlags, installRunner, runnerTimeout } from './recipes.mjs';
+import { interval, locked, verifyIdentity, readJSON } from './context.mjs';
+import { checkRunnerFlags, installRunner, runnerTimeout, isolatedWorkspace } from './recipes.mjs';
 import { unitDirectory, writeUnits, startUnits } from './units.mjs';
 import { shellQuote } from '../shared/executables.mjs';
 
@@ -115,6 +115,25 @@ async function activate(ctx, plan) {
       : 'Use listen status to inspect actual checks and model failures.',
   };
 }
+// An interval-only reinstall must not move existing native sessions to the
+// caller's checkout. An explicit workspace switch still wins.
+/** @param {ListenerContext} ctx @param {AutomationFlags} f @returns {Promise<AutomationFlags>} */
+async function keepWorkspace(ctx, f) {
+  if (
+    !ctx.settings ||
+    !f.runtime ||
+    f.runtime === 'openclaw' ||
+    f.workspace ||
+    f['isolated-workspace']
+  )
+    return f;
+  const previous = await readJSON(ctx.settings.runner_file);
+  if (previous?.mode !== 'native' || previous.result_protocol !== f.runtime) return f;
+  return previous.isolated_workspace === true
+    ? { ...f, 'isolated-workspace': true }
+    : { ...f, workspace: previous.cwd };
+}
+
 /**
  * Every check install makes before it writes anything; returns the recipe and the plan.
  * @param {ListenerContext} ctx
@@ -122,11 +141,16 @@ async function activate(ctx, plan) {
  */
 async function prepare(ctx, f) {
   const { system, manager } = chooseManager(ctx.env, f);
-  const runner = await installRunner(ctx.env, f);
+  const flags = await keepWorkspace(ctx, f);
+  const runner = await installRunner(ctx.env, flags);
   const timeout = runnerTimeout(runner);
   const seconds = interval(f.every);
   keepInstallation(ctx.settings, { manager, system });
   await verifyIdentity(ctx);
+  if (flags['isolated-workspace'] && runner.mode === 'native') {
+    runner.cwd = await isolatedWorkspace(ctx.env, ctx.identity);
+    runner.isolated_workspace = true;
+  }
   /** @type {InstallPlan} */
   const plan = {
     manager,

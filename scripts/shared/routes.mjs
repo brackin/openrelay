@@ -67,6 +67,7 @@ export const ROUTES = Object.freeze(
     read_wake_status: { method: 'GET', path: '/receiver/wake' },
     receiver_events: { method: 'GET', path: '/receiver/events' },
     claim_delivery: { method: 'POST', path: '/receiver/claim' },
+    next_delivery: { method: 'POST', path: '/receiver/next' },
     take_receiver_lease: { method: 'POST', path: '/receiver/lease' },
     release_receiver_lease: { method: 'DELETE', path: '/receiver/lease' },
     resolve_invitation: { method: 'POST', path: '/pairings/resolve' },

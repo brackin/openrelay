@@ -133,6 +133,110 @@ test('compact browser checks do not enroll Team or change activity, and notice m
   ]);
 });
 
+const browserReader = (f, cookie) => async (path, fields) => {
+  const headers = { Cookie: cookie };
+  if (fields) headers['X-OpenRelay-Transcript'] = String(new URLSearchParams(fields));
+  const { status, data } = await f.call(path, { key: null, headers });
+  assert.equal(status, 200);
+  return data;
+};
+
+test('a change snapshot can include bounded active history without advancing any read state', async (t) => {
+  const f = await conversationFixture(t);
+  const cookie = await f.session();
+  const read = browserReader(f, cookie);
+  const path = '/browser/changes';
+  const root = await f.createMessage({ thread_id: 'thr_team', content: 'Root' });
+  const { messages, memberships } = await read(path);
+  const view = {
+    messages,
+    memberships,
+    thread_id: 'thr_team',
+    after: root.seq,
+    topic_id: root.id,
+    reply_after: root.seq,
+  };
+  assert.equal((await read(path, view)).transcript, undefined);
+  const reply = await f.createMessage({
+    thread_id: 'thr_team',
+    reply_to: root.id,
+    content: 'First reply',
+  });
+  const newer = await f.createMessage({ thread_id: 'thr_team', content: 'Another topic' });
+  const writes = () => f.db.prepare('SELECT total_changes() AS n').get().n;
+  const before = writes();
+  const { transcript, ...snapshot } = await read(path, view);
+  assert.equal(writes(), before);
+  assert.deepEqual(snapshot, await read(path));
+  assert.equal(snapshot.messages, String(newer.seq));
+  assert.deepEqual(transcript.feed, await read('/team?after=' + root.seq + '&order=asc&limit=30'));
+  assert.deepEqual(
+    transcript.branch,
+    await read('/topics/' + root.id + '?after=' + root.seq + '&order=asc&limit=30'),
+  );
+  assert.equal(transcript.branch.items[0].id, reply.id);
+  for (const invalid of [
+    { thread_id: 'missing' },
+    { memberships: '0' },
+    { after: '-1' },
+    { topic_id: reply.id },
+  ])
+    assert.deepEqual(await read(path, { ...view, ...invalid }), snapshot);
+  const headers = { 'X-OpenRelay-Transcript': String(new URLSearchParams(view)) };
+  await f.expectCall(403, path, { key: f.a.key, headers });
+  await f.expectCall(403, path, {
+    key: null,
+    headers: { ...headers, Cookie: cookie, Origin: 'https://other.example.test' },
+  });
+  const direct = await f.createMessage({ to: [f.owner.id], content: 'Direct' });
+  const prior = await read(path);
+  const dm = {
+    messages: prior.messages,
+    memberships: prior.memberships,
+    thread_id: direct.thread_id,
+    after: direct.seq,
+  };
+  await f.createMessage({ thread_id: direct.thread_id, content: 'Direct reply' });
+  assert.deepEqual(
+    (await read(path, dm)).transcript.feed,
+    await read('/threads/' + direct.thread_id + '?after=' + direct.seq + '&order=asc&limit=30'),
+  );
+  assert.equal(
+    (await read(path, { ...view, memberships: prior.memberships, topic_id: direct.id })).transcript,
+    undefined,
+  );
+  await f.identity('not-yet-enrolled');
+  const pending = await read(path);
+  const beforeTeam = writes();
+  assert.equal(
+    (await read(path, { ...view, memberships: pending.memberships })).transcript,
+    undefined,
+  );
+  assert.equal(writes(), beforeTeam);
+});
+
+test('a busy group returns only the next 30 roots and keeps the ordinary pagination cursor', async (t) => {
+  const f = await conversationFixture(t);
+  const cookie = await f.session();
+  const root = await f.createMessage({ to: [f.b.id, f.c.id] });
+  const read = browserReader(f, cookie);
+  const path = '/browser/changes';
+  const { messages, memberships } = await read(path);
+  const view = { messages, memberships, thread_id: root.thread_id, after: root.seq };
+  for (let i = 0; i < 31; i++)
+    await f.createMessage({ thread_id: root.thread_id, content: 'Burst ' + i });
+  const {
+    transcript: { feed },
+  } = await read(path, view);
+  assert.equal(feed.items.length, 30);
+  assert.equal(feed.has_more, true);
+  const next = await read(
+    '/threads/' + root.thread_id + '/topics?order=asc&after=' + feed.next_cursor,
+  );
+  assert.equal(next.items.length, 1);
+  assert.equal(next.items[0].content, 'Burst 30');
+});
+
 test('idle polls reuse the durable topic revision until a write or viewer change', async (t) => {
   const f = await conversationFixture(t);
   const owner = await f.session();
