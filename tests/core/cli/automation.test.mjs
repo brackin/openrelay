@@ -45,6 +45,8 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     calls = [];
   const sent = new Map();
   let pending = [],
+    ackedAt = null,
+    onReceipt,
     threads = [],
     uncertain = 0,
     identityId = 'agt_fixture',
@@ -101,8 +103,10 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
       return finish({ items: threads, next_cursor: '0', has_more: false });
     if (req.url === '/api/v1/threads/thr_pair?metadata_only=1')
       return finish({ thread: { id: 'thr_pair' } });
-    if (req.url === '/api/v1/messages/msg_pending/receipts')
-      return finish({ recipients: [{ recipient_id: 'agt_fixture', acked_at: null }] });
+    if (req.url === '/api/v1/messages/msg_pending/receipts') {
+      await onReceipt?.();
+      return finish({ recipients: [{ recipient_id: 'agt_fixture', acked_at: ackedAt }] });
+    }
     if (req.url === '/api/v1/messages/msg_context')
       return finish({ message: { id: 'msg_context', thread_id: 'thr_pair' } });
     if (req.url === '/api/v1/messages') {
@@ -134,7 +138,7 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   const runner = join(root, 'runner.mjs');
   await writeFile(
     runner,
-    `import {writeFile,readFile} from 'node:fs/promises';let prompt='';for await(const c of process.stdin)prompt+=c;await writeFile(${JSON.stringify(join(root, 'prompt.txt'))},prompt);const mode=await readFile(${JSON.stringify(join(root, 'mode'))},'utf8');if(mode==='fail')process.exit(1);if(mode==='denied'){console.log(JSON.stringify({type:'result',is_error:false,permission_denials:[{tool_name:'Bash'}]}));process.exit(0);}if(mode==='slow')await new Promise(r=>setTimeout(r,300));`,
+    `import {writeFile,readFile} from 'node:fs/promises';let prompt='';for await(const c of process.stdin)prompt+=c;await writeFile(${JSON.stringify(join(root, 'prompt.txt'))},prompt);const mode=await readFile(${JSON.stringify(join(root, 'mode'))},'utf8');if(mode==='fail')process.exit(1);if(mode==='denied'){console.log(JSON.stringify({type:'result',is_error:false,permission_denials:[{tool_name:'Bash'}]}));process.exit(0);}`,
   );
   await writeFile(join(root, 'mode'), 'ok');
   await writeFile(
@@ -161,15 +165,16 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   );
   // Fresh process/status reads after suspension do not rely on in-memory discovery state.
   const cursor = join(state, 'probe.json');
-  await utimes(cursor, 1234567890, 1234567890);
-  const againStart = calls.length;
-  await run(['run']);
-  assert.deepEqual(calls.slice(againStart), ['/api/v1/probe?attention_only=1']);
-  assert.equal(
-    (await stat(cursor)).mtimeMs,
-    1234567890000,
-    'unchanged membership needs no durable write',
-  );
+  async function checkIdle(membershipChanged) {
+    await utimes(cursor, 1234567890, 1234567890);
+    const start = calls.length;
+    const result = await run(['run']);
+    assert.equal(result.membership_changed, membershipChanged);
+    assert.equal(result.model_started, false);
+    assert.deepEqual(calls.slice(start), ['/api/v1/probe?attention_only=1']);
+    assert.equal((await stat(cursor)).mtimeMs, 1234567890000, 'unchanged probe was rewritten');
+  }
+  await checkIdle(false);
   const conflictStart = calls.length;
   for (const overrides of [
     { OPENRELAY_URL: url + '/elsewhere' },
@@ -204,6 +209,7 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     'membership-only changes must not start a model',
   );
   assert.equal(JSON.parse(await readFile(cursor, 'utf8')).membership_cursor, '1');
+  await checkIdle(true);
   threads.push({ id: 'thr_another', title: 'Another group', kind: 'group', participants: [] });
   pending = [{ id: 'msg_pending', content: 'Need analysis' }];
   await writeFile(join(root, 'mode'), 'fail');
@@ -225,7 +231,14 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
   );
   await writeFile(join(state, 'runner.json'), JSON.stringify(recipe));
   await writeFile(join(root, 'mode'), 'ok');
+  // The first check still holds the lock while it waits for the receipt.
+  let overlap;
+  onReceipt = async () => {
+    onReceipt = undefined;
+    overlap = await run(['run']);
+  };
   const discovered = await run(['run']);
+  assert.equal(overlap.reason, 'already_running');
   assert.equal(discovered.model_started, true);
   assert.equal(discovered.new_chats, 1);
   assert.match(await readFile(join(root, 'prompt.txt'), 'utf8'), /Membership changed: true/);
@@ -246,25 +259,18 @@ test('listener wakes only for addressed work, preserves failed discovery, exclud
     'the agent-facing read advances its own quiet reaction progress',
   );
   pending = [];
-  assert.equal((await run(['run'])).model_started, false);
+  await checkIdle(true);
   pending = [{ id: 'msg_pending', content: 'Need analysis' }];
-  await writeFile(join(root, 'mode'), 'slow');
-  const first = run(['run']);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal((await run(['run'])).reason, 'already_running');
-  await first;
+  ackedAt = '2026-06-01T00:00:00Z';
   const replay = await run(['run']);
   assert.equal(replay.model_started, true, 'runner completion must not acknowledge pending work');
+  assert.equal(replay.acknowledged, 1);
   assert.equal(
     calls.some((path) => path.endsWith('/ack')),
     false,
   );
   pending = [];
-  assert.equal(
-    (await run(['run'])).model_started,
-    false,
-    'acknowledged work stays quiet after restart',
-  );
+  await checkIdle(false);
   await writeFile(cursor, '{corrupt');
   assert.equal(
     (await run(['run'])).model_started,

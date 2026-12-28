@@ -45,7 +45,7 @@ async function observe(ctx, native, probePath) {
   return {
     next,
     pending: answer.pending,
-    dirty,
+    previous,
     changed: Boolean(
       previous?.unreported || (dirty && (previous || next.membership_cursor !== '0')),
     ),
@@ -93,7 +93,7 @@ async function checkMailbox(ctx, runnerFile) {
     /** @type {RunnerRecipe} */
     const runner = await readJSON(runnerFile);
     checkResident(ctx, runner);
-    const { pending, changed, dirty, next } = await observe(
+    const { pending, changed, previous, next } = await observe(
       ctx,
       runner?.mode === 'native',
       probePath,
@@ -111,14 +111,12 @@ async function checkMailbox(ctx, runnerFile) {
     };
     validateInputProtocol(runner);
     if (pending) await drain(ctx, runner, state);
-    // Commit discovery only after successful processing; no pending-message cursor is persisted.
-    if (dirty || changed)
-      await writeState(
-        probePath,
-        changed && (!state.model_started || state.acknowledged === 0)
-          ? { ...next, unreported: true }
-          : next,
-      );
+    // Keep an unreported membership change across idle checks until a turn acknowledges work.
+    const checkpoint =
+      changed && (!state.model_started || state.acknowledged === 0)
+        ? { ...next, unreported: true }
+        : next;
+    if (!isDeepStrictEqual(previous, checkpoint)) await writeState(probePath, checkpoint);
     await recordCheck(ctx, state);
     return state;
   } catch (error) {

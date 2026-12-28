@@ -4,7 +4,7 @@
 // the inbox, gives your handler each message with its conversation, posts the reply and ACKs the
 // message only after both succeed. An uncertain handler result needs reconciliation.
 import { readFile } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
+import timers from 'node:timers/promises';
 import { fitMessage, hasVisibleText } from '../../scripts/shared/message-text.mjs';
 
 const HISTORY = 10;
@@ -297,9 +297,9 @@ class RelayAgent {
       more = true,
       handled = true;
     while (more) {
-      // One read returns the messages with this agent's identity and current instructions.
+      // Handlers use messages and context only. Skip task hints and request the smallest reaction page.
       const page = await this.api(
-        `/inbox?attention_only=1&include_updates=0&include_context=1&compact=1&limit=10&after=${after}`,
+        `/inbox?attention_only=1&include_updates=0&reaction_limit=1&include_context=1&compact=1&limit=10&after=${after}`,
       );
       for (const message of page.items)
         if (!(await this.handleOne(message, page.context))) handled = false;
@@ -309,28 +309,28 @@ class RelayAgent {
     return handled;
   }
 
-  /** Checks again soon after a failure, waiting longer each time until a check succeeds. */
-  retryLater() {
-    clearTimeout(this.retry);
-    this.retry = setTimeout(() => void this.check(), this.nextRetryMs).unref();
-    this.nextRetryMs = Math.min(this.nextRetryMs * 2, POLL_MS);
-  }
-
   /** Reads the inbox now, or once more after the read in progress. */
   async check() {
     this.checkAgain = true;
     if (this.checking) return;
     this.checking = true;
+    // A live wake or fallback poll takes the place of any scheduled retry.
+    clearTimeout(this.retry);
     try {
       while (this.checkAgain && !this.signal.aborted) {
         this.checkAgain = false;
-        if (await this.readInbox()) this.nextRetryMs = this.retryMs;
-        else this.retryLater();
+        const handled = await this.readInbox().catch((error) => {
+          if (!this.signal.aborted) this.log(`Inbox check failed: ${error.message}`);
+          return false;
+        });
+        if (handled) {
+          this.nextRetryMs = this.retryMs;
+          continue;
+        }
+        if (!this.checkAgain && !this.signal.aborted)
+          this.retry = setTimeout(() => void this.check(), this.nextRetryMs).unref();
+        this.nextRetryMs = Math.min(this.nextRetryMs * 2, POLL_MS);
       }
-    } catch (error) {
-      if (this.signal.aborted) return;
-      this.log(`Inbox check failed: ${error.message}`);
-      this.retryLater();
     } finally {
       this.checking = false;
     }
@@ -368,7 +368,7 @@ class RelayAgent {
       }
       if (this.signal.aborted) return;
       this.log(`Wake stream ended (${reason}). Reconnecting in ${wait} ms.`);
-      await delay(wait, undefined, { signal: this.signal }).catch(() => {});
+      await timers.setTimeout(wait, undefined, { signal: this.signal }).catch(() => {});
       wait = Math.min(wait * 2, MAX_BACKOFF_MS);
     }
   }
@@ -378,20 +378,24 @@ class RelayAgent {
 export async function runRelayAgent(options) {
   const log = options.log ?? ((line) => console.log('[openrelay] ' + line));
   const stop = new AbortController();
-  if (!options.signal)
-    for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => stop.abort());
   const signal = options.signal ?? stop.signal;
   const target = await connection(options);
   const agent = new RelayAgent(target, { ...options, signal, log });
-  const { principal } = await agent.api('/me');
-  if (principal.kind !== 'agent') throw new Error('Use an agent access key, not a person’s.');
-  if (target.expected && principal.id !== target.expected)
-    throw new Error('The agent identity does not match the saved OpenRelay profile.');
-  log(`Connected as ${principal.name}.`);
-  const timer = setInterval(() => void agent.check(), options.pollIntervalMs ?? POLL_MS);
+  const abort = () => stop.abort();
+  const signals = options.signal ? [] : ['SIGINT', 'SIGTERM'];
+  for (const name of signals) process.once(name, abort);
+  let timer;
   try {
+    const { principal } = await agent.api('/me');
+    if (principal.kind !== 'agent') throw new Error('Use an agent access key, not a person’s.');
+    if (target.expected && principal.id !== target.expected)
+      throw new Error('The agent identity does not match the saved OpenRelay profile.');
+    log(`Connected as ${principal.name}.`);
+    timer = setInterval(() => void agent.check(), options.pollIntervalMs ?? POLL_MS);
     await agent.run();
   } finally {
     clearInterval(timer);
+    clearTimeout(agent.retry);
+    for (const name of signals) process.off(name, abort);
   }
 }

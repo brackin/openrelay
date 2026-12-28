@@ -41,7 +41,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `commands/help.mjs` | CLI help text and option-token parsing, plus the task, send and edit command groups shared by both entry points. |
 | `commands/input.mjs` | Shared options and literal text for edits and replies, typo suggestions, file and stdin limits, retry keys. |
 | `commands/invitations.mjs` | Resolves invitation links, binds pairing proofs to the instance and restores a verified identity after an interrupted join. |
-| `commands/messages.mjs` | Sends, recipients, edits, reactions, topic actions and acknowledgements. |
+| `commands/messages.mjs` | Sends, edits, reactions, topic actions and acknowledgements. Groups active contacts by normalized name once per command when resolving @names. ID-only commands skip the directory. |
 | `commands/onboarding.mjs` | Parses setup options, detects the agent runtime, installs the skill and configures receiving. Calls listener setup directly so the installer can omit the long-running receiver and native model adapters. |
 | `commands/reaction-cursor.mjs` | Validates and prints reaction pages. Saves the first checkpoint after output succeeds and replaces it only when the cursor advances. |
 | `commands/reads.mjs` | Inbox, thread, topic and reaction reads with command-specific pagination. |
@@ -55,7 +55,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | Module | Responsibility |
 | --- | --- |
 | `listener/automation.mjs` | The `listen` command: parses its options, loads the private profile, builds the listener context and dispatches to the `listener/*.mjs` modules. |
-| `listener/check.mjs` | `listen run`: one mailbox check. Forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check and the membership cursor only on change. |
+| `listener/check.mjs` | `listen run`: one mailbox check. Forwards a native check to the resident runtime, then observes and drains the mailbox under the check lock. Saves status on every check. A membership change survives idle checks until a turn acknowledges work. Only changed checkpoints are written. |
 | `listener/context.mjs` | Builds one context per listener command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
 | `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs by conversation or in bounded batches. |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch` with backoff and graceful fallback on unsupported servers. |

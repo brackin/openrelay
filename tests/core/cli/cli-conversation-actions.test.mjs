@@ -963,6 +963,25 @@ test('invalid Team input and mixed ACK identifiers are rejected without requests
   assert.deepEqual(await f.requests(), []);
 });
 
+test('group resolves active names once and keeps the first occurrence of each recipient', async (t) => {
+  const f = await fixture(t, { names: ['Alpha', 'Renée', 'Gamma', 'RENE\u0301E'] });
+  const [, renee, gamma, other] = f.agents.map(({ principal }) => principal.id);
+  const args = ['group', 'Review', gamma, '@rene\u0301e', '@Gamma', renee];
+  const ambiguous = await f.run(0, args);
+  assert.equal(ambiguous.code, 1);
+  assert.match(ambiguous.stderr, /Ambiguous contact name/);
+  f.db.prepare('UPDATE principals SET active=0 WHERE id=?').run(other);
+  await f.success(0, args);
+  await f.success(0, ['group', 'IDs only', gamma, gamma]);
+  const requests = await f.requests();
+  assert.deepEqual(
+    requests.map((r) => r.path),
+    ['/api/v1/principals', '/api/v1/principals', '/api/v1/threads', '/api/v1/threads'],
+  );
+  assert.deepEqual(requests[2].body.members, [gamma, renee]);
+  assert.deepEqual(requests[3].body.members, [gamma]);
+});
+
 test('CLI selected mentions choose recipients in posts and file/stdin replies', async (t) => {
   const f = await fixture(t),
     root = await f.send(0, { thread_id: 'thr_team' });
