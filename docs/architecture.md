@@ -262,6 +262,8 @@ The first real input starts a worker. The listener reuses the Codex App Server, 
 
 ACP initialization negotiates session resume or load. The listener binds the host session before sending a prompt, discards replayed history and private reasoning, and only accepts a completed turn for the selected session. The listener declines interactive approvals. A missing ACP adapter can fall back before a conversation binds to ACP. Once bound, a failed restore leaves work pending. After an uncertain prompt, recovery must reconcile the original input before retrying.
 
+A timed-out or interrupted runner may leave descendants. The listener attempts to stop the remaining process group after the runner closes. If that cleanup fails, the error preserves the original stop reason and warns the operator to check for surviving processes before retrying.
+
 Workspace locks use the canonical directory and serialize stale-lock recovery. A lost lease cancels waiting work before dispatch. An exclusively created durable queue receipt identifies fresh input that can skip scanning native history. Recovery still checks the saved turn ID and the marker in the prompt header, so quoted message content cannot stand in for the original turn.
 
 `commands/reaction-cursor.mjs` keeps quiet reaction checkpoints apart from credentials, scoped to instance and principal. A validated cursor is committed only after the output reaches the model, and concurrent writes cannot move it backwards; receiver preflight never consumes it. CLI `--compact` keeps full content, identities, action IDs, handling state and cursors while adding names, and a projection or stdout failure never consumes unread updates. MCP and HTTP callers keep their own cursors.

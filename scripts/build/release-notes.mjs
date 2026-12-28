@@ -14,6 +14,7 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
+      'If a timed-out listener reports failed worker cleanup, check for surviving processes before retrying.',
       'Pass the last working status updated_at when clearing it to protect a newer update even within the same millisecond.',
       'Reuse one unique Idempotency-Key on OAuth registration retries to recover the original public client ID.',
       'Retry a failed MCP callback verification with the same key and use a fresh key for a new subscription after disconnecting.',

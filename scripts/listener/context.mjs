@@ -90,6 +90,24 @@ export async function locked(path, work) {
     await release();
   }
 }
+// Descendants that closed their pipes may still be running after the parent
+// exits. Keep the primary failure if the final attempt to stop the group fails.
+/** @param {import('node:child_process').ChildProcess} child @param {boolean} interrupted */
+function stoppedRunnerError(child, interrupted) {
+  const reason = interrupted
+    ? 'Runtime interrupted. Review pending work before restarting.'
+    : 'Runtime timed out.';
+  try {
+    if (process.platform !== 'win32') signalWorker(child, 'SIGKILL');
+  } catch (cause) {
+    return new Error(
+      reason + ' Worker cleanup failed. Check for running processes before retrying.',
+      { cause },
+    );
+  }
+  return new Error(reason);
+}
+
 /**
  * Runs a subprocess with bounded output and a hang bound; resolves its stdout.
  * @param {string[]} argv
@@ -144,11 +162,7 @@ export async function processRun(argv, options) {
     const [code, signal] = await once(child, 'close').catch(() => {
       throw new Error('Runtime executable unavailable.');
     });
-    // A descendant with closed pipes can outlive its parent and ignore the
-    // graceful stop. Stop any remaining members of this invocation's group.
-    if ((interrupted || timedOut) && process.platform !== 'win32') signalWorker(child, 'SIGKILL');
-    if (interrupted) throw new Error('Runtime interrupted. Review pending work before restarting.');
-    if (timedOut) throw new Error('Runtime timed out.');
+    if (interrupted || timedOut) throw stoppedRunnerError(child, interrupted);
     if (code !== 0 || bytes > limit) throw new Error('Runtime failed (' + (code ?? signal) + ').');
     return Buffer.concat(chunks).toString('utf8');
   } finally {

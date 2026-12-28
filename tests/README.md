@@ -22,10 +22,10 @@ To run a group after building, use `node --test "tests/core/chat/*.test.mjs"` or
 
 ## Simultaneous retries
 
-After building once, run the replay suite and the related host, installer and service worker tests together.
+After building once, run the replay suite and the related listener, host, installer and service worker tests together.
 
 ```sh
-node --test --test-concurrency=2 'tests/core/replay/*.test.mjs' tests/core/web/service-worker.test.mjs tests/core/mcp/refresh-host.test.mjs tests/core/release/client-update.test.mjs
+node --test --test-concurrency=2 'tests/core/replay/*.test.mjs' tests/core/cli/automation.test.mjs tests/core/web/service-worker.test.mjs tests/core/mcp/refresh-host.test.mjs tests/core/release/client-update.test.mjs
 ```
 
 [The write matrix](core/replay/writes.test.mjs) compares its cases against both HTTP route tables. The MCP case also checks every writable tool returned by `tools/list`. Add a valid scenario for every new write, including the resulting rows and any external effects. For a new dispatcher or background job, add a paired invocation with a fake destination in [core/replay](core/replay/).

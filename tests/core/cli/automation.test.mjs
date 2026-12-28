@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, mkdir, stat, utimes } from 'node:fs/promises';
+import { simultaneous } from '../replay/simultaneous.mjs';
 import { tempDirectory } from '../../helpers/temp-directory.mjs';
 import { join, resolve } from 'node:path';
 import { cliEnv, serveCli } from '../../helpers/cli.mjs';
@@ -685,3 +686,31 @@ test('a deadline also closes stdout inherited by a runner descendant', async () 
   await assert.rejects(processRun([process.execPath, '-e', script], { timeout: 400 }), /timed out/);
   assert.ok(Date.now() - start < 9000, 'inherited stdout exceeded termination grace');
 });
+
+test(
+  'concurrent runner timeouts keep their cause when final group cleanup is denied',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const kill = process.kill;
+    const groups = new Set();
+    t.mock.method(process, 'kill', (pid, signal) => {
+      if (pid < 0 && signal === 'SIGTERM') groups.add(pid);
+      // Let the real graceful stop close the child. Only the final group
+      // cleanup sees the permission error observed after close on macOS.
+      if (groups.has(pid) && signal === 'SIGKILL')
+        throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+      return kill(pid, signal);
+    });
+    await simultaneous(t)(() =>
+      assert.rejects(
+        processRun([process.execPath, '-e', 'setInterval(() => {}, 1000)'], { timeout: 200 }),
+        (error) => {
+          assert.match(error.message, /timed out.*cleanup/i);
+          assert.equal(error.cause.code, 'EPERM');
+          return true;
+        },
+      ),
+    );
+    assert.equal(groups.size, 2);
+  },
+);
