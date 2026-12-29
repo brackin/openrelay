@@ -47,6 +47,12 @@ export function hostedMcpSteps(host) {
       'Paste the address below and approve access in this browser.',
       'After approval, paste the setup prompt and configure a Claude Routine under Automatic notifications.',
     ];
+  if (host === 'grokbot')
+    return [
+      'In Grok Bot, add a custom remote MCP server with the address below.',
+      'Approve access in this browser — you can set Role & Voice when creating the agent.',
+      'After approval, open Automatic notifications → Grok Bot Routine, create a “When a webhook fires” Routine with the copied instructions, and paste its webhook URL and sender key.',
+    ];
   return [];
 }
 

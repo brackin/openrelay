@@ -4,10 +4,11 @@
 // systemd timer and -realtime unit; the watch serves forwarded checks. No network listener.
 import { createServer, connect } from 'node:net';
 import { rm, chmod, open, lstat } from 'node:fs/promises';
-import { join, resolve, dirname } from 'node:path';
+import { join, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { tmpdir, userInfo } from 'node:os';
+import { tmpdir } from 'node:os';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { ownHome, systemdEnv } from './units.mjs';
 import { profileEnvironment } from '../shared/private-profile.mjs';
 import {
   readState,
@@ -29,9 +30,9 @@ export function systemdAvailable(system, env = process.env) {
   if (process.platform !== 'linux') return false;
   // A reachable manager still loads units from its own OS user's home, not a
   // sandbox's temporary HOME. Those hosts need the private process manager.
-  if (!system && env.HOME && resolve(env.HOME) !== resolve(userInfo().homedir)) return false;
+  if (!system && !ownHome(env)) return false;
   const r = spawnSync('systemctl', [...(system ? [] : ['--user']), 'show-environment'], {
-    env,
+    env: systemdEnv(system, env),
     timeout: 5000,
     stdio: 'ignore',
   });

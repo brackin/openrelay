@@ -71,9 +71,9 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/native-session.mjs` | Builds the per-conversation binding path and prompt and records the checkpoint before sending a turn. |
 | `listener/native-watch.mjs` | Saves each pickup attempt in `next.json` and the active fence in `lease.json`, recovers after a restart, and records timing for up to two concurrent chats. |
 | `listener/process.mjs` | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
-| `listener/recipes.mjs` | Validates native and custom runners and prepares the private per-agent root for `--isolated-workspace`. Only generic diagnostics survive validation. |
+| `listener/recipes.mjs` | Validates native and custom runners, defaults Hermes to `terminal.cwd` from `$HERMES_HOME/config.yaml` when `--workspace` is omitted, and prepares the private per-agent root for `--isolated-workspace`. Only generic diagnostics survive validation. |
 | `listener/status.mjs` | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |
-| `listener/units.mjs` | The systemd host scheduler: unit files, `systemctl` calls to start, stop and delete them, and the timer state status reports. |
+| `listener/units.mjs` | The systemd host scheduler handles unit files, user bus and private socket discovery, `loginctl` linger checks, and `systemctl` operations. |
 | `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, which waits for native deliveries via `POST /api/v1/receiver/next` or uses SSE hints and scheduled checks. |
 
 ### Shared client code

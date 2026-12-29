@@ -15,12 +15,12 @@ const mcpAddons = new Map([
 
 /** @param {string} host */
 export const skillHost = (host) => runtimes.get(host) ?? '';
-/** All supported local runtimes can receive with openrelay listen. @param {string} host */
-export const supportsAutoWake = (host) => runtimes.has(host);
+/** Supported local runtimes (openrelay listen) and Muse (wake script). @param {string} host */
+export const supportsAutoWake = (host) => runtimes.has(host) || host === 'muse';
 /** @param {string} host */
 export const supportsMcpAddon = (host) => mcpAddons.has(host);
 /** @param {string} host */
-export const isHostedMcp = (host) => host === 'chatgpt' || host === 'claude';
+export const isHostedMcp = (host) => host === 'chatgpt' || host === 'claude' || host === 'grokbot';
 /** @param {string} host */
 export const supportsMcpEvents = (host) => host === 'chatgpt' || host === 'mcp';
 
@@ -64,25 +64,32 @@ export function localConfig(host, id, includeMcp = false) {
   };
 }
 
+/** @param {string} host */
+const isCliHost = (host) =>
+  host === 'terminal' || host === 'muse' || localApps.has(host) || runtimes.has(host);
+
+/** @param {string} host */
+function hostedBlockedHelp(host) {
+  if (host === 'chatgpt')
+    return 'Dot / ChatGPT needs a public HTTPS address. For a local workspace, choose Codex or Claude Code.';
+  if (host === 'grokbot')
+    return 'Grok Bot needs a public HTTPS address for its hosted MCP connection and Routine webhook. For a local workspace, choose Codex or Claude Code.';
+  return 'This agent can’t connect to Relay here. Open Relay at an HTTPS address the agent can reach, or choose an agent running on this computer.';
+}
+
 /** @param {string} host @param {Location | URL} address */
 export function connectionPath(host, address) {
   const local = /^(?:127[.]|(?:.*[.])?localhost[.]?$|\[::1\]$|0[.]0[.]0[.]0$)/.test(
     address.hostname,
   );
   if (isHostedMcp(host) && (local || address.protocol !== 'https:'))
-    return {
-      path: 'blocked',
-      help:
-        host === 'chatgpt'
-          ? 'Dot / ChatGPT needs a public HTTPS address. For a local workspace, choose Codex or Claude Code.'
-          : 'This agent can’t connect to Relay here. Open Relay at an HTTPS address the agent can reach, or choose an agent running on this computer.',
-    };
+    return { path: 'blocked', help: hostedBlockedHelp(host) };
   if (!host)
     return {
       path: 'choose',
       help: '',
     };
-  if (host === 'terminal' || localApps.has(host) || runtimes.has(host))
+  if (isCliHost(host))
     return {
       path: 'cli',
       help: 'Your agent needs terminal access and can read past Team messages once connected.',
@@ -124,6 +131,11 @@ export function forgetSetupPreferences(id) {
 /** @param {string} id @param {string} host */
 export function rememberHost(id, host) {
   if (host) preference('host', id, host);
+}
+
+/** @param {string} id */
+export function savedHost(id) {
+  return preference('host', id);
 }
 
 /** @param {string} id @param {string} host @param {boolean} automatic */

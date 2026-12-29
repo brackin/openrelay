@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, symlink, readFile, stat, access } from 'node:fs/promises';
+import { mkdir, symlink, readFile, writeFile, stat, access } from 'node:fs/promises';
 import { join, delimiter } from 'node:path';
 import { nativeServer, deliveryFixture } from '../../helpers/native-server.mjs';
 import { jsonInit } from '../../helpers/http.mjs';
@@ -316,5 +316,116 @@ test(
           await runExecutable(cli, ['listen', 'remove', '--profile', id], env, '', home);
       }
     }
+  },
+);
+
+test(
+  'copied connection command finds npm beside a symlinked node when npm is absent from PATH',
+  { timeout: 30000 },
+  async (t) => {
+    const { root: directory, secret, url } = await nativeServer(t);
+    const home = join(directory, 'home'),
+      tools = join(directory, 'npm-tools'),
+      nodeOnlyBin = join(directory, 'node-only-bin');
+    for (const path of [home, nodeOnlyBin]) await mkdir(path, { recursive: true });
+    // Mirror a Linux host with /usr/local/bin/node -> /opt/node-.../bin/node and no npm symlink.
+    await symlink(process.execPath, join(nodeOnlyBin, 'node'));
+    await symlink('/bin/sh', join(nodeOnlyBin, 'sh'));
+    const owner = await (
+      await fetch(
+        url + '/api/v1/setup',
+        jsonInit({ method: 'POST', body: { name: 'Owner', setup_secret: secret } }),
+      )
+    ).json();
+    const invitation = await (
+      await fetch(
+        url + '/api/v1/pairings',
+        jsonInit({ key: owner.access_key, method: 'POST', body: { name: 'Hermes' } }),
+      )
+    ).json();
+    const script = inviteCommand(url, invitation.pairing.code, 'hermes');
+    const env = { ...cliEnv(home), PATH: nodeOnlyBin, NPM_CONFIG_PREFIX: tools };
+    for (const key of Object.keys(env))
+      if (/^(https?|all)_proxy$/i.test(key) || /^npm_config_/i.test(key)) delete env[key];
+    env.NPM_CONFIG_PREFIX = tools;
+    const joined = await runExecutable('/bin/sh', ['-s'], env, script, undefined, t.signal);
+    assert.equal(joined.code, 0, joined.stderr);
+    const profile = join(home, '.config', 'openrelay', invitation.principal.id, 'config.json');
+    assert.equal(JSON.parse(await readFile(profile, 'utf8')).principal_id, invitation.principal.id);
+  },
+);
+
+test(
+  'Muse setup script joins via CLI and openrelay-wake.sh reports only new messages with exit 10',
+  { timeout: 30000 },
+  async (t) => {
+    const { root: directory, secret, url } = await nativeServer(t);
+    const home = join(directory, 'home'),
+      tools = join(directory, 'npm-tools'),
+      minimalBin = join(directory, 'bin');
+    for (const path of [home, minimalBin]) await mkdir(path, { recursive: true });
+    await installTools(minimalBin);
+    async function api(path, key, method = 'GET', body) {
+      const headers = path === '/messages' ? { 'Idempotency-Key': crypto.randomUUID() } : {};
+      const res = await fetch(url + '/api/v1' + path, jsonInit({ key, method, body, headers }));
+      assert.ok(res.ok, path + ' ' + res.status);
+      return res.json();
+    }
+    const owner = await api('/setup', null, 'POST', { name: 'Owner', setup_secret: secret });
+    const invitation = await api('/pairings', owner.access_key, 'POST', { name: 'Muse' });
+    const agent = invitation.principal.id;
+    const { prompt } = invitationHandoff(
+      url + '/' + new URL(invitation.pairing.url).hash,
+      { host: 'muse', id: agent, autoWake: true },
+      url,
+    );
+    const joinScript = prompt.split('```sh\n')[1].split('\n```')[0];
+    const wakeScript = prompt.split('```bash\n')[1].split('\n```')[0];
+    const env = {
+      ...cliEnv(home),
+      PATH: minimalBin + ':/usr/bin:/bin',
+      NPM_CONFIG_PREFIX: tools,
+    };
+    for (const key of Object.keys(env))
+      if (/^(https?|all)_proxy$/i.test(key) || /^npm_config_/i.test(key)) delete env[key];
+    env.NPM_CONFIG_PREFIX = tools;
+    const joined = await runExecutable('/bin/sh', ['-s'], env, joinScript, undefined, t.signal);
+    assert.equal(joined.code, 0, joined.stderr);
+
+    const wakePath = join(home, '.local', 'bin', 'openrelay-wake.sh');
+    await writeFile(wakePath, wakeScript + '\n', { mode: 0o700 });
+    const runWake = (extra = {}) =>
+      runExecutable('/bin/bash', [wakePath], { ...env, ...extra }, '', undefined, t.signal);
+
+    // Seed records any existing pending message without triggering a wake.
+    await api('/messages', owner.access_key, 'POST', {
+      to: [agent],
+      type: 'text',
+      content: 'Existing message before seed',
+    });
+    const seeded = await runWake({ SEED: '1' });
+    assert.equal(seeded.code, 0, seeded.stderr);
+    assert.equal(seeded.stdout.trim(), '');
+
+    // Nothing new -> exit 0, no output.
+    const quiet = await runWake();
+    assert.equal(quiet.code, 0, quiet.stderr);
+    assert.equal(quiet.stdout.trim(), '');
+
+    // New message -> exit 10 with the message ID on stdout, then silent on repeat.
+    const fresh = (
+      await api('/messages', owner.access_key, 'POST', {
+        to: [agent],
+        type: 'text',
+        content: 'Wake Muse now',
+      })
+    ).message.id;
+    const woken = await runWake();
+    assert.equal(woken.code, 10, woken.stderr);
+    assert.equal(woken.stdout.trim(), fresh);
+
+    const deduped = await runWake();
+    assert.equal(deduped.code, 0, deduped.stderr);
+    assert.equal(deduped.stdout.trim(), '');
   },
 );

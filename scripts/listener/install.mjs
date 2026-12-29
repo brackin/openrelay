@@ -6,17 +6,18 @@
 // supervisor, saves the settings and starts a new one, or writes the units, saves the settings
 // and starts the units.
 import { writeFile, mkdir, chmod } from 'node:fs/promises';
-import { writeState } from '../shared/private-state.mjs';
+import { userInfo } from 'node:os';
+import { writeState, pause } from '../shared/private-state.mjs';
 import { systemdAvailable, startProcess, stopProcess } from './process.mjs';
 import { interval, locked, verifyIdentity, readJSON } from './context.mjs';
 import { checkRunnerFlags, installRunner, runnerTimeout, isolatedWorkspace } from './recipes.mjs';
-import { unitDirectory, writeUnits, startUnits } from './units.mjs';
+import { unitDirectory, writeUnits, startUnits, userLinger, enableUserLinger } from './units.mjs';
 import { shellQuote } from '../shared/executables.mjs';
 
 /** @import {AutomationFlags, ListenerContext, ListenerSettings} from './context.mjs' */
 /**
  * What install writes.
- * @typedef {{ manager: 'systemd' | 'process', system: boolean, seconds: number, timeout: number, directory: string, mode: ListenerSettings['delivery_mode'] }} InstallPlan
+ * @typedef {{ manager: 'systemd' | 'process', system: boolean, seconds: number, timeout: number, directory: string, mode: ListenerSettings['delivery_mode'], lingerMissing?: boolean }} InstallPlan
  */
 
 /** @param {AutomationFlags} f */
@@ -36,15 +37,44 @@ export function validateInstallFlags(f) {
   requestedManager(f);
   interval(f.every);
 }
+/** @param {NodeJS.ProcessEnv} env */
+async function waitForUserSystemd(env) {
+  for (let i = 0; i < 20; i++) {
+    if (systemdAvailable(false, env)) return true;
+    await pause(150);
+  }
+  return false;
+}
 /**
- * The requested process manager; auto prefers a usable systemd.
+ * Enables Linux user lingering when permitted so user systemd units start at boot and survive logout.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {boolean} available
+ */
+async function ensureUserLinger(env, available) {
+  if (process.platform !== 'linux') return { available, lingerMissing: false };
+  if (!available)
+    return {
+      available: enableUserLinger(env) ? await waitForUserSystemd(env) : false,
+      lingerMissing: false,
+    };
+  return {
+    available,
+    lingerMissing: userLinger(env) === 'no' && !enableUserLinger(env),
+  };
+}
+/**
+ * The requested process manager; auto prefers a usable systemd and enables user lingering on
+ * Linux when permitted so user units start at boot and survive logout.
  * @param {NodeJS.ProcessEnv} env
  * @param {AutomationFlags} f
  */
-function chooseManager(env, f) {
+async function chooseManager(env, f) {
   const requested = requestedManager(f);
   const system = Boolean(f.system);
-  const available = requested !== 'process' && systemdAvailable(system, env);
+  let available = requested !== 'process' && systemdAvailable(system, env);
+  let lingerMissing = false;
+  if (requested !== 'process' && !system)
+    ({ available, lingerMissing } = await ensureUserLinger(env, available));
   /** @type {InstallPlan['manager']} */
   const manager = available ? 'systemd' : 'process';
   if (requested === 'systemd' && !available)
@@ -53,7 +83,7 @@ function chooseManager(env, f) {
     );
   if (manager === 'process' && system)
     throw Error('--system requires --manager systemd; omit --system for a background process.');
-  return { system, manager };
+  return { system, manager, lingerMissing };
 }
 /**
  * A reinstall keeps the existing process manager and unit scope.
@@ -112,7 +142,9 @@ async function activate(ctx, plan) {
     profile_id: ctx.identity.principal_id,
     next: managed
       ? 'Use listen status and doctor to verify actual processing. A background process cannot survive host suspension or restart; use listen foreground under the host supervisor for reboot recovery.'
-      : 'Use listen status to inspect actual checks and model failures.',
+      : plan.lingerMissing
+        ? `Use listen status to inspect actual checks and model failures. Enable user lingering (sudo loginctl enable-linger ${userInfo().username}) so the listener survives logout and reboot.`
+        : 'Use listen status to inspect actual checks and model failures.',
   };
 }
 // An interval-only reinstall must not move existing native sessions to the
@@ -140,7 +172,7 @@ async function keepWorkspace(ctx, f) {
  * @param {AutomationFlags} f
  */
 async function prepare(ctx, f) {
-  const { system, manager } = chooseManager(ctx.env, f);
+  const { system, manager, lingerMissing } = await chooseManager(ctx.env, f);
   const flags = await keepWorkspace(ctx, f);
   const runner = await installRunner(ctx.env, flags);
   const timeout = runnerTimeout(runner);
@@ -159,6 +191,7 @@ async function prepare(ctx, f) {
     timeout,
     directory: unitDirectory(ctx.env, system),
     mode: runner.mode === 'native' ? 'native' : 'independent',
+    ...(lingerMissing ? { lingerMissing } : {}),
   };
   return { runner, plan };
 }
