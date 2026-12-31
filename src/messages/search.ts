@@ -26,7 +26,7 @@ import {
   toolCursor,
   type Operation,
 } from '../operations';
-import { SearchHit } from '../api-schemas';
+import { SearchHit, threadKind } from '../api-schemas';
 
 const MAX_QUERY = 200;
 const SNIPPET_CHARS = 180;
@@ -39,7 +39,7 @@ const isSearchRow = shape({
   sender_id: text,
   sender_name: text,
   thread_title: text,
-  thread_kind: literal('group', 'direct'),
+  thread_kind: literal(...threadKind.options),
   content: text,
   created_at: text,
 });

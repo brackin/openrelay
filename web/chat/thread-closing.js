@@ -3,13 +3,16 @@
 // else. While a thread is closed its composer gives way to a note (with Reopen for the owner), and
 // its root in the conversation is marked Closed.
 /** @import { Chat } from './chat-state.js' */
+/** @import { TopicStatus } from '../types.js' */
+/** @typedef {Partial<Pick<TopicStatus,'closed_at'|'topic_revision'>>} Closure */
+/** What the server reports, where null means open. @typedef {Omit<Closure,'closed_at'> & {closed_at?:string|null}} ClosureSnapshot */
 import { $ } from '../shared/dom.js';
 
 /** Whether the open thread is closed. @param {Chat} chat */
 export const isClosed = ({ state }) => Boolean(state.branch?.root.closed_at);
 /** Apply the timestamp and the owner's write precondition as one snapshot.
- * @param {{closed_at?:string,topic_revision?:number}} message
- * @param {{closed_at?:string|null,topic_revision?:number}} snapshot */
+ * @param {Closure} message
+ * @param {ClosureSnapshot} snapshot */
 export function applyClosure(message, snapshot) {
   if ((snapshot.topic_revision ?? -1) < (message.topic_revision ?? -1)) return false;
   if (snapshot.topic_revision !== undefined) message.topic_revision = snapshot.topic_revision;
@@ -43,7 +46,7 @@ export function renderThreadClosing(chat, writable) {
   return writable && !closed;
 }
 
-/** Records the thread's new state everywhere it shows: the panel and the root's row. @param {Chat} chat @param {string} rootId @param {{closed_at?:string|null,topic_revision?:number}} snapshot */
+/** Records the thread's new state everywhere it shows: the panel and the root's row. @param {Chat} chat @param {string} rootId @param {ClosureSnapshot} snapshot */
 function remember(chat, rootId, snapshot) {
   const { state } = chat;
   for (const message of [state.branch?.root, state.feed.items.get(rootId)]) {
@@ -54,7 +57,7 @@ function remember(chat, rootId, snapshot) {
 
 /**
  * @param {Chat} chat
- * @param {{closed_at?:string|null,topic_revision?:number}} result
+ * @param {ClosureSnapshot} result
  * @param {{rootId:string,button: HTMLButtonElement,closed:boolean}} change
  */
 function showClosure(chat, result, { rootId, button, closed }) {

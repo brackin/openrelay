@@ -19,7 +19,7 @@ import { clientMetadata } from '../update/version.mjs';
 /**
  * A native recipe: the receiver answers each message itself through a resident host session.
  * @typedef {{ mode: 'native', argv: string[], cwd: string, timeout_seconds: number, result_protocol: 'codex' | 'claude' | 'hermes' | 'opencode' | 'openclaw', agent_id?: string, isolated_workspace?: boolean }} NativeRecipe
- * @typedef {{ url: string, principal_id: string, token: string }} Identity A saved connection profile.
+ * @typedef {Pick<import('../shared/private-profile.mjs').Profile, 'url' | 'principal_id' | 'token'>} Identity A saved connection profile.
  */
 /**
  * @typedef {{phase?:string,native_id?:string,native_turn_id?:string}} Progress
@@ -50,7 +50,7 @@ function usedTool(message) {
 }
 export class NativeRuntime {
   /**
-   * @param {{ runner: NativeRecipe, root: string, identity: Identity, env?: NodeJS.ProcessEnv, signal?: AbortSignal, spawnPeer?: (argv: string[], options: { cwd: string, env: NodeJS.ProcessEnv, timeout: number, jsonrpc?: boolean }) => NativePeer }} options
+   * @param {{ runner: NativeRecipe, root: string, identity: Identity, env?: NodeJS.ProcessEnv, signal?: AbortSignal, spawnPeer?: import('./native-acp.mjs').Spawn }} options
    */
   constructor({
     runner,
@@ -199,7 +199,7 @@ export class NativeRuntime {
     });
   }
 
-  /** @param {Session & {marker:string,fresh?:boolean}} session */
+  /** @param {import('./native-codex.mjs').Input} session */
   async codexTurn({ signal = this.stop.signal, ...session }) {
     // Cancellation must also interrupt the RPCs before a turn has an ID.
     const abort = () => {
@@ -225,7 +225,7 @@ export class NativeRuntime {
     }
   }
 
-  /** @param {NativePeer} p @param {{binding:Binding,prompt:string,checkpoint?:Checkpoint,skill:{name:string,path:string},signal?:AbortSignal}} options */
+  /** @param {NativePeer} p @param {Pick<Session,'prompt'|'checkpoint'|'signal'> & {binding:Binding,skill:{name:string,path:string}}} options */
   async runCodex(p, { binding, prompt, checkpoint, skill, signal }) {
     /** @type {string|undefined} */
     let accepted;

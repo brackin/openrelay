@@ -47,7 +47,7 @@ function publishedNotes(version) {
 export async function writeRelease() {
   const { version } = JSON.parse(await readFile('package.json', 'utf8'));
   if (!semver.test(minimumVersion)) throw new Error('release-notes.mjs: invalid minimumVersion.');
-  /** @type {Record<string, { path: string, sha256: string, bytes: number }>} */
+  /** @type {Record<string, import('../update/manifest.mjs').Artifact>} */
   const artifacts = {};
   for (const [distribution, name] of Object.entries(downloads)) {
     const bytes = await readFile('public/' + name);

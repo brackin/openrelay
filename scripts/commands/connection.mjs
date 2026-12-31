@@ -11,7 +11,7 @@ import { route, WEBHOOK_PROVIDERS, WEBHOOK_STATES } from '../shared/routes.mjs';
 /** @typedef {import('./session.mjs').Session} Session */
 /**
  * @typedef {{provider:typeof WEBHOOK_PROVIDERS[number], state:typeof WEBHOOK_STATES[number],
- * attempts:number, last_attempt_at:unknown, last_accepted_at:unknown, next_attempt_at:unknown, last_http_status:number}} Wake
+ * attempts:number, last_attempt_at:unknown, last_accepted_at:unknown, next_attempt_at:unknown, last_http_status:number|null}} Wake
  */
 /** @param {Wake} wake */
 export const wakeState = (wake) =>
@@ -57,6 +57,7 @@ function safeWake(wake) {
     last_accepted_at: timestamp(wake.last_accepted_at),
     next_attempt_at: timestamp(wake.next_attempt_at),
     last_http_status:
+      wake.last_http_status !== null &&
       Number.isSafeInteger(wake.last_http_status) &&
       wake.last_http_status >= 100 &&
       wake.last_http_status <= 599

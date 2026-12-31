@@ -11,11 +11,12 @@ import { instanceProtocol, requestInvitation } from '../shared/transport.mjs';
 import { jsonObject } from './input.mjs';
 
 /** @import {ReceivingChoice} from './onboarding.mjs' */
+/** @import {Profile} from '../shared/private-profile.mjs' */
 /**
  * @typedef {{ base: string, code: string }} Link
  * @typedef {{id:string, principal_id:string, owner_id:string,register_name?:boolean}} Pointer
- * @typedef {{url:string, principal_id:string, owner_id?:string, register_name?:boolean, receiving?:ReceivingChoice}} Target
- * @typedef {Target & {token:string,token_id?:string,pairing?:never,runtime?:{adapter:string}}} JoinProfile
+ * @typedef {Pick<Profile,'url'|'principal_id'|'owner_id'> & {register_name?:boolean, receiving?:ReceivingChoice}} Target
+ * @typedef {Target & Pick<Profile,'token'|'token_id'> & {pairing?:never,runtime?:{adapter:string}}} JoinProfile
  * @typedef {Target & {pairing:{id:string,code:string}}} Pairing
  * @typedef {JoinProfile | Pairing} JoinConfig
  */

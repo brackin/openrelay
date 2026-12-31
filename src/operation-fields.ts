@@ -174,20 +174,26 @@ export const toolCompact = {
 /** A boolean argument as a 0/1 query flag; omitted keeps the API default. */
 export const flagValue = (value: boolean | undefined) =>
   value === undefined ? undefined : value ? '1' : '0';
-type PageArgs = { after?: string | undefined; limit?: number | undefined };
+type PageArgs = z.output<z.ZodObject<typeof toolPage>>;
 /** A page as MCP reads it: from the start, `size` (20 unless the tool says) at a time unless asked. */
 export const pageQuery = (args: PageArgs, size = 20) => ({
   after: args.after ?? '0',
   limit: String(args.limit ?? size),
 });
 
+/** The directions a list can be read in. */
+export const sortOrder = z.enum(['asc', 'desc']);
+export type SortOrder = z.output<typeof sortOrder>;
 /** Thread and topic histories page forward by default. Listing topics starts with the newest. */
-export const historyPage = (order: 'asc' | 'desc') => ({
-  order: z.enum(['asc', 'desc']).default(order),
+export const historyPage = (order: SortOrder) => ({
+  order: sortOrder.default(order),
   ...toolPage,
   ...toolCompact,
 });
-export const historyQuery = (args: PageArgs & { order: string; compact: boolean }, size = 20) => ({
+export const historyQuery = (
+  args: PageArgs & { order: SortOrder; compact: boolean },
+  size = 20,
+) => ({
   ...pageQuery(args, size),
   order: args.order,
   compact: flagValue(args.compact),

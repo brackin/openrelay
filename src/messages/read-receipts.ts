@@ -2,18 +2,8 @@
 import * as z from 'zod/v4';
 import { principalKind, type Env, type Principal } from '../types';
 import { flag, refuse, type Refusal } from '../operations';
-import {
-  both,
-  lastSummary,
-  many,
-  maybe,
-  num,
-  run,
-  shape,
-  text,
-  type Db,
-  type Decoded,
-} from '../db';
+import { both, lastSummary, many, maybe, num, run, shape, text, type Db } from '../db';
+import type { MessageReceipts as MessageReceiptsSchema } from '../api-schemas';
 import { memberOf, type MessageReference } from '../conversations/conversation-access';
 
 const isReader = shape({ principal_id: text, name: text, read_at: text });
@@ -24,9 +14,7 @@ const isRecipient = shape({
   read_at: maybe(text),
   acked_at: maybe(text),
 });
-type Reader = Decoded<typeof isReader>;
-type Recipient = Decoded<typeof isRecipient>;
-type MessageReceipts = { message_id: string; readers: Reader[]; recipients: Recipient[] };
+type MessageReceipts = z.output<typeof MessageReceiptsSchema>;
 
 /** Only {thread}, without message bodies or receipts. */
 export const metadataOnly = flag('metadata_only must be 0 or 1.', false, true).describe(

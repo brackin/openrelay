@@ -18,7 +18,7 @@ const pushLabels = {
   error: 'Retry',
   blocked: 'How to allow',
 };
-/** @param {{ state: string, message?: string }} status */
+/** @param {import('../inbox/browser-push.js').PushStatus} status */
 function renderPush({ state: mode, message } = badge.push.status()) {
   const card = $('#browser-push');
   card.dataset.state = mode;
@@ -62,7 +62,7 @@ let policyVersion = '0';
 function cliStatus(text) {
   $('#cli-updates-status').textContent = text;
 }
-/** @param {{ allowed: boolean,updated_at?:string|null }} choice */
+/** @param {import('../types.js').ClientSelfUpdate} choice */
 function renderSelfUpdate({ allowed, updated_at }) {
   policyVersion = updated_at ?? '0';
   selfUpdate.checked = allowed;

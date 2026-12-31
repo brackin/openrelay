@@ -14,7 +14,7 @@ import { beginTurn } from './native-session.mjs';
  * @typedef {{id?:number|string,method?:string,params?:{sessionId?:string,update?:Update,options?:{kind:string,optionId:string}[]}}} Event
  * @typedef {{text:string,failed:boolean,completedTool:boolean,messageId?:string}} Reply
  * @typedef {{protocolVersion?:number,agentCapabilities?:{loadSession?:boolean,sessionCapabilities?:{resume?:object}}}} Hello
- * @typedef {(argv:string[],options:{cwd:string,env:NodeJS.ProcessEnv,timeout:number,jsonrpc:boolean}) => NativePeer} Spawn
+ * @typedef {(argv:string[],options:import('./native-peer.mjs').PeerOptions) => NativePeer} Spawn
  */
 // A busy listener may receive work continuously and never reach idle expiry.
 const MAX_SESSIONS = 16;

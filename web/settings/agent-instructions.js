@@ -2,7 +2,7 @@
 import { $, returnFocus } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 
-/** @typedef {{version:number,instructions:string,voice?:string}} Role */
+/** @import { AgentInstructions as Role } from '../types.js' */
 
 /** @param {Role} role */
 function validRole(role) {

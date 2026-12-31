@@ -14,20 +14,13 @@ import {
 } from '../operations';
 import { agentPath, wakeAgent } from '../delivery/native-wake';
 import type { WakeStatusService } from '../delivery/receiving';
+import type { EventContext } from '../../server/mcp-event-protocol.mjs';
 import { EventWakeStatus } from '../status-schemas';
 
-interface McpEventContext {
-  principalId: string;
-  tokenId: string;
-  requestKey?: string | null;
-  expected?: string | null;
-  origin: string;
-}
 export interface McpEventsService extends WakeStatusService {
-  onMessage?(): void;
-  list(context: McpEventContext, params: unknown): Promise<Record<string, unknown>>;
-  subscribe(context: McpEventContext, params: unknown): Promise<Record<string, unknown>>;
-  unsubscribe(context: McpEventContext, params: unknown): Promise<Record<string, unknown>>;
+  list(context: EventContext, params: unknown): Promise<Record<string, unknown>>;
+  subscribe(context: EventContext, params: unknown): Promise<Record<string, unknown>>;
+  unsubscribe(context: EventContext, params: unknown): Promise<Record<string, unknown>>;
   disconnect(
     principal: string,
     subscriptionId?: string,
@@ -70,7 +63,7 @@ function eventError(error: unknown) {
 export function registerMcpEvents(
   server: McpServer,
   service: McpEventsService | undefined,
-  context: McpEventContext,
+  context: EventContext,
 ) {
   if (!service) return;
   const capabilities = { tools: { listChanged: false }, events: {} };

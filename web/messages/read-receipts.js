@@ -1,6 +1,6 @@
 // @ts-check
 // Read receipt metadata is cached per message. Only the active button owns a popover.
-/** @import { Message, Person, Reader } from '../types.js' */
+/** @import { Message, MessageReceipts, Person, Reader } from '../types.js' */
 import { isRecord } from '../shared/api-client.js';
 import { clockTime, calendarDay } from '../shared/time.js';
 import { receivingLabel } from '../settings/agent-activity.js';
@@ -8,7 +8,8 @@ import { createMetadataBatcher } from './message-metadata.js';
 import { dmDelivery } from './dm-delivery.js';
 import { $$, $, el, icon } from '../shared/dom.js';
 import { fitPopover, watchMessageAnchor } from './message-popover.js';
-/** @typedef {{recipient_id:string, name:string, kind:string, settled?:boolean, acked_at?:string|null, read_at?:string|null}} Recipient */
+/** @typedef {MessageReceipts['recipients'][number]} WireRecipient */
+/** @typedef {Omit<WireRecipient,'kind'|'read_at'|'acked_at'> & {kind:string} & Partial<Pick<WireRecipient,'read_at'|'acked_at'>>} Recipient */
 /** @typedef {{readers:Reader[], recipients:Recipient[]}} Receipt */
 /** @typedef {ReturnType<typeof createMetadataBatcher<Receipt>>} Receipts */
 /** @typedef {{showRecipients:(thread?:string)=>boolean, receivingFor:(id:string) => import('../settings/agent-activity.js').Receiving}} RecipientInfo */

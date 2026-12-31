@@ -6,10 +6,10 @@ import { TASK_STATUS, taskIcon, taskStatus } from './task-cards.js';
 import { button, empty } from './task-controls.js';
 import { refreshRowTime, taskRow } from './task-row.js';
 import { validTask } from './task-refresh.js';
-/** @import { Task, TaskSummary } from '../types.js' */
+/** @import { Page, Task, TaskSummary } from '../types.js' */
 /** @import { Tasks } from './tasks.js' */
 /** @typedef {Map<string,TaskSummary>} Rows */
-/** @typedef {{items:TaskSummary[], next_cursor:string, has_more:boolean}} TaskPage */
+/** @typedef {Page<TaskSummary>} TaskPage */
 /** @typedef {'open' | 'done' | 'archived'} Filter */
 /** The lists: each one's query and empty state. Archived opens from the end of Done. @type {Record<Filter, { label: string, query: Record<string, string>, empty: [string, string] }>} */
 export const FILTERS = {

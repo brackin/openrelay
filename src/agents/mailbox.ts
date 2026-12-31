@@ -36,7 +36,7 @@ export function agentMailbox(
     q: query,
   }: {
     viewer: string;
-    status: 'pending' | 'acked' | 'all';
+    status: keyof typeof statusCondition;
     before: string;
     limit: number;
     q: string;

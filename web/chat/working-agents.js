@@ -9,6 +9,7 @@ const statusText = (value) => (typeof value === 'string' && value.trim()) || nul
 /**
  * One agent in the response, and one conversation's agents, earliest pickup first.
  * @typedef {import('../types.js').WorkingThread} WorkingThread
+ * @typedef {import('../types.js').WorkingPage} WorkingPage
  * @typedef {WorkingThread['agents'][number]} WorkingRecord
  * An agent working, on this page's clock: when it picked the request up and when the entry ends,
  * with since kept on the server's clock to compare with message times (and postsFrom when a
@@ -48,7 +49,7 @@ function workingAgent(record, { server, receivedAt }) {
 /**
  * Each conversation's working agents from a response received at receivedAt, on this page's
  * clock. Malformed entries are left out.
- * @param {{threads:WorkingThread[],server_time:string}} response @param {number} receivedAt @returns {Map<string, WorkingAgent[]>}
+ * @param {WorkingPage} response @param {number} receivedAt @returns {Map<string, WorkingAgent[]>}
  */
 export function workingEntries(response, receivedAt) {
   /** @type {Map<string, WorkingAgent[]>} */

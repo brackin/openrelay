@@ -3,7 +3,7 @@ import { statuses } from './task-schemas';
 import type { Env, Principal } from '../types';
 import { fail, hash } from '../security';
 import { findThread, memberOf, isMember } from '../conversations/conversation-access';
-import type { SignedIn } from '../operations';
+import type { AccessScope } from '../operations';
 import {
   decode,
   type Db,
@@ -181,7 +181,7 @@ export function requireTask(env: Env, principal: Principal, task: string) {
   if (!value) fail(404, 'not_found', 'Task not found.');
   return value;
 }
-type Viewer = Pick<SignedIn, 'env' | 'p'> & {
+type Viewer = AccessScope & {
   threads?: Map<string, ReturnType<typeof findThread>>;
   memberships?: Map<string, boolean>;
 };

@@ -11,6 +11,7 @@ import {
   parse,
   refuse,
   reply,
+  sortOrder,
   toolCursor,
   toolPage,
 } from '../operations';
@@ -26,12 +27,12 @@ import {
   shape,
   text as column,
 } from '../db';
-import { CompactThread, participant, Thread } from '../api-schemas';
+import { CompactThread, participant, Thread, threadKind } from '../api-schemas';
 
 /** `asc` or `desc`, refused with `message` when repeated or invalid. */
 export const order = (message: string, once = true) => {
   const refusal = { code: 'invalid_order', message };
-  return refuse(z.enum(['asc', 'desc']), refusal, once ? refusal : undefined).default('asc');
+  return refuse(z.enum(sortOrder.options), refusal, once ? refusal : undefined).default('asc');
 };
 
 // MCP summaries: compact membership, with a description only when there is one.
@@ -63,7 +64,7 @@ const isThreadPageRow = shape({
   cursor: (value: unknown) => num(value) || column(value),
   id: column,
   title: column,
-  kind: literal('group', 'direct'),
+  kind: literal(...threadKind.options),
   participants: column,
   last_message: maybe(column),
 });
@@ -83,7 +84,8 @@ type ThreadPaging = {
   /** The cursor an empty page returns. */
   start: string;
 };
-function pageSource(paging: ThreadPaging, sort: 'created' | 'activity', agent: boolean) {
+const threadSort = z.enum(['created', 'activity']);
+function pageSource(paging: ThreadPaging, sort: z.output<typeof threadSort>, agent: boolean) {
   const page = `FROM threads t WHERE ${paging.boundary} ${agent ? `AND ${memberOf('t.id')}` : ''}
     ORDER BY ${paging.orderBy} LIMIT ?`;
   // Creation order already follows rowid. Activity sorting can visit every conversation.
@@ -172,7 +174,7 @@ export const listThreads = operation({
   mcpTeam: 'fresh',
   query: z.object({
     sort: refuse(
-      z.enum(['created', 'activity']),
+      z.enum(threadSort.options),
       { code: 'invalid_sort', message: 'sort must be created or activity.' },
       { code: 'invalid_sort', message: 'sort must be created or activity.' },
     ).default('created'),
@@ -254,8 +256,8 @@ export const listThreads = operation({
     args: {
       ...toolPage,
       after: z.union([toolCursor, z.string().regex(activityFormat)]).optional(),
-      sort: z.enum(['created', 'activity']).optional(),
-      order: z.enum(['asc', 'desc']).optional(),
+      sort: threadSort.optional(),
+      order: sortOrder.optional(),
     },
     request: (args) => ({
       query: { ...pageQuery(args), sort: args.sort, order: args.order, compact: '1' },

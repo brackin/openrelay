@@ -66,12 +66,7 @@ export async function configuration(env: Env): Promise<PushConfiguration> {
 }
 
 type PushMessage = Pick<Message, 'id' | 'topic_root_id'>;
-type Subscription = {
-  generation: string;
-  endpoint_hash: string;
-  principal_id: string;
-  token_id: string;
-};
+type Subscription = Pick<Device, 'generation' | 'endpoint_hash' | 'principal_id' | 'token_id'>;
 const retryable = (status: number) => status === 408 || status === 429 || status >= 500;
 const deferred = (status: number | null = null, attempts = 0) =>
   console.warn(JSON.stringify({ code: 'browser_push_deferred', status, attempts }));

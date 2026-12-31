@@ -109,7 +109,7 @@ function serviceEnvironment({ env, profile, hostPath }) {
 /**
  * Writes the check service, the watch service and the timer, in that order.
  * @param {ListenerContext} ctx
- * @param {{ directory: string, system: boolean, timeout: number, seconds: number }} plan
+ * @param {Pick<import('./install.mjs').InstallPlan, 'directory' | 'system' | 'timeout' | 'seconds'>} plan
  */
 export async function writeUnits(ctx, { directory, system, timeout, seconds }) {
   const { units, cli } = ctx;

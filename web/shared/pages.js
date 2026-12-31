@@ -6,7 +6,7 @@ export function validRows(rows) {
   return Array.isArray(rows) && rows.every((item) => typeof item?.id === 'string' && item.id);
 }
 
-/** @param {{items:{id:string}[],has_more:boolean,next_cursor:string}} page @param {string} after */
+/** @param {import('../types.js').Page<{id:string}>} page @param {string} after */
 export function forwardPage({ items, has_more, next_cursor }, after) {
   if (!validRows(items) || typeof has_more !== 'boolean') return false;
   if (typeof next_cursor !== 'string' || !/^\d+$/.test(next_cursor)) return false;

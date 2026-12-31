@@ -1,12 +1,12 @@
 // @ts-check
 // Fields for creating and editing a task. The dialog handles submission and retries.
 import { $ } from '../shared/dom.js';
-/** @import {Person, Task, Thread} from '../types.js' */
+/** @import {NewMessage, Person, Task, Thread} from '../types.js' */
 /** @import {TaskDirectory} from './task-roster.js' */
 /**
- * @typedef {{accepted_by?:string|null,requested_to?:string|null,available_to_agents?:boolean}} Assignment
- * @typedef {{thread_id?:string|null,source_message_id?:string|null,post_to_chat?:{reply_to?:string}}} Context
- * @typedef {{task:Task|null,draft:Assignment & Context & {title?:string,description?:string,expected_revision?:number},context:Context}} Editor
+ * @typedef {Partial<Pick<Task,'accepted_by'|'requested_to'|'available_to_agents'>>} Assignment
+ * @typedef {Partial<Pick<Task,'thread_id'|'source_message_id'>> & {post_to_chat?:Pick<NewMessage,'reply_to'>}} Context
+ * @typedef {{task:Task|null,draft:Assignment & Context & Partial<Pick<Task,'title'|'description'>> & {expected_revision?:number},context:Context}} Editor
  */
 const ANY_AGENT = 'any_agent';
 /** @param {Assignment|Task} task */

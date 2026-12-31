@@ -85,6 +85,7 @@ export const instanceApi =
 /**
  * A failed request. `status`, `code` and `current_revision` come from the instance's error
  * response; an uncertain keyed write carries the key that a retry must reuse.
+ * @typedef {Pick<RequestError, 'status' | 'retryAfter'>} Refusal
  * @typedef {Error & { status?: number, code?: string, retryAfter?: string, current_revision?: number, deliveryUncertain?: true, idempotencyKey?: string }} RequestError
  */
 /**

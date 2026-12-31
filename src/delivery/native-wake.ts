@@ -4,7 +4,11 @@ import type { Env } from '../types';
 import { body as jsonBody, fail, secureOrLocal } from '../security';
 import { agentOnly } from './receiver';
 import { nativeWebhookStatus, type WakeStatusService } from './receiving';
-import { validateNativeWakeTarget, INVALID_WAKE_TARGET } from '../../server/wake-target.mjs';
+import {
+  validateNativeWakeTarget,
+  INVALID_WAKE_TARGET,
+  WAKE_PROVIDERS,
+} from '../../server/wake-target.mjs';
 import { one, shape, text, num } from '../db';
 import {
   ifMatch,
@@ -20,7 +24,6 @@ import { beginWrite, checkVersion } from '../write-receipts';
 import { NativeWakeStatus, WakeConfiguration } from '../status-schemas';
 
 export interface NativeWakeService extends WakeStatusService {
-  onMessage?(): void;
   configure(
     principal: string,
     value: unknown,
@@ -63,7 +66,7 @@ const invalidWebhook = {
 const webhook = refuse(
   z
     .object({
-      provider: z.unknown().meta({ enum: ['grokbot', 'claude', 'webhook'] }),
+      provider: z.unknown().meta({ enum: WAKE_PROVIDERS }),
       url: z
         .unknown()
         .meta({ type: 'string', minLength: 1, maxLength: 2048, format: 'uri', writeOnly: true }),

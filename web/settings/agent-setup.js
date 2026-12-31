@@ -118,7 +118,7 @@ export function clearInvitationPrompt() {
 }
 
 /** Renders the single-use setup prompt for an invitation under the active host options.
- * @param {{ principal: { id: string, name: string }, pairing: { url: string, expires_at: string } }} invitation */
+ * @param {Pick<import('./agent-connection.js').Invitation,'principal'|'pairing'>} invitation */
 export function renderInvitationPrompt(invitation) {
   const { id, name } = invitation.principal;
   const host = $('select#setup-host').value;

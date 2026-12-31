@@ -2,12 +2,14 @@
 import { isPrincipal, type Env, type Principal } from '../types';
 import { isMessageRow } from '../store';
 import { fail } from '../security';
+import type { AccessScope } from '../operations';
+import { threadKind } from '../api-schemas';
 import { exists, literal, many, maybe, num, one, shape, text, type Decoded } from '../db';
 
 const isThread = shape({
   id: text,
   title: text,
-  kind: literal('group', 'direct'),
+  kind: literal(...threadKind.options),
   last_message_seq: maybe(num),
 });
 
@@ -76,11 +78,7 @@ export function messageReference(env: Env, principal: Principal, id: string) {
   return message;
 }
 /** Authorize the thread and resolve a validated ID batch in request order. */
-export function threadMessageReferences(
-  { env, p }: { env: Env; p: Principal },
-  threadId: string,
-  ids: string[],
-) {
+export function threadMessageReferences({ env, p }: AccessScope, threadId: string, ids: string[]) {
   threadAccess(env, threadId, p);
   // Keep the short JSON list outermost. Otherwise SQLite can scan the conversation for every batch.
   const references = many(
@@ -166,7 +164,7 @@ export const directTitleSql = `COALESCE((
 // Resolve a DM title for this viewer before dropping the roster. Compact group
 // reads never need to load the roster in the first place.
 export function threadMetadata(
-  { env, p }: { env: Env; p: Principal },
+  { env, p }: AccessScope,
   current: ReturnType<typeof threadAccess>,
   compact: boolean,
 ) {

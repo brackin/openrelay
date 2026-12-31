@@ -1,11 +1,10 @@
 // @ts-check
 // The badge and the open Inbox read the same feed. Only the open Inbox owns
 // a snapshot that the reader can mark read.
-/** @import { NotificationItem } from '../types.js' */
+/** @import { NotificationItem, NotificationPage } from '../types.js' */
 /** @import { Api } from '../shared/api-client.js' */
 import { appendPage, validRows } from '../shared/pages.js';
 
-/** @typedef {{ items:NotificationItem[], next_cursor:string, has_more:boolean, unread_count:number, latest_seq:string }} NotificationPage */
 /** @param {unknown} value @returns {value is string} */
 const sequence = (value) => typeof value === 'string' && /^\d+$/.test(value);
 

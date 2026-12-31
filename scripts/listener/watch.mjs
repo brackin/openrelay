@@ -44,10 +44,10 @@ function afterCheck(value, resumeAt) {
     return { retry: Math.max(0, resumeAt - Date.now()), resumeAt };
   return { retry: null };
 }
-/** @param {{status?: number, retryAfter?: string}} error */
+/** @param {import('../shared/transport.mjs').Refusal} error */
 const mailboxCooldown = (error) =>
   retryAfterDelay(error.retryAfter) || (error.status === 429 ? 30000 : 0);
-/** @param {{status?: number, retryAfter?: string}} error @param {number} failures
+/** @param {import('../shared/transport.mjs').Refusal} error @param {number} failures
  * @param {{native:boolean,stopped:AbortSignal,wake:AbortSignal,connected:()=>boolean}} watch */
 async function afterFailure(error, failures, { native, stopped, wake, connected }) {
   // A disabled or broken stream cannot wake us about other messages.
@@ -87,7 +87,7 @@ async function wakeOnRelease(path, stopped, wake) {
 function deliveries(stopped, lockPath, check) {
   let wake = new AbortController();
   let forwarded = false;
-  /** @type {{status?: number, retryAfter?: string} | undefined} */
+  /** @type {import('../shared/transport.mjs').Refusal | undefined} */
   let handoffError;
   return {
     /** Asks for a check; its failure is recorded by the check and retried by the loop. */
@@ -118,7 +118,7 @@ function deliveries(stopped, lockPath, check) {
       let deferred;
       let failures = 0;
       const watch = { native: resumeAt !== undefined, stopped, connected };
-      /** @param {{status?: number, retryAfter?: string}} error */
+      /** @param {import('../shared/transport.mjs').Refusal} error */
       const failed = async (error) => {
         const next = await afterFailure(error, failures++, { ...watch, wake: wake.signal });
         retry = next.retry;

@@ -19,13 +19,14 @@ import {
   type Operation,
 } from '../operations';
 import { date, id as apiId, Principal } from '../api-schemas';
+import { PairingStatus, savedPairingStates } from './agent-schemas';
 const isPairing = shape({
   id: column,
   principal_id: column,
   created_by: column,
   token_id: column,
   token_hash: maybe(column),
-  status: literal('invited', 'pending', 'approved', 'rejected'),
+  status: literal(...savedPairingStates),
   expires_at: column,
 });
 type Pairing = Decoded<typeof isPairing>;
@@ -302,10 +303,7 @@ const pairingStatus = operation({
   auth: 'owner',
   params: pathId,
   summary: 'Check your invitation by request ID without retrieving its private link',
-  responses: z.object({
-    principal_id: apiId,
-    status: z.enum(['invited', 'pending', 'approved', 'rejected', 'expired']),
-  }),
+  responses: PairingStatus,
   run({ env, p }, { params }) {
     const row = one(
       env.DB,

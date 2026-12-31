@@ -7,7 +7,7 @@
 
 import { validateWebhookUrl } from './webhook-fetch.mjs';
 
-/** @typedef {'grokbot' | 'claude' | 'webhook'} WakeProvider */
+/** @typedef {typeof import('../scripts/shared/routes.mjs').WEBHOOK_PROVIDERS[number]} WakeProvider */
 /** @typedef {{ provider: WakeProvider, url: string, token: string }} WakeTarget */
 
 /** Canonical public HTTPS webhook URL with no query string, fragment, credentials, or port. @param {string} value */
@@ -42,8 +42,8 @@ const RULES = {
     token: /^[\x21-\x7e]{16,4096}$/,
   },
 };
-/** The providers a target may name. @type {WakeProvider[]} */
-export const WAKE_PROVIDERS = ['grokbot', 'claude', 'webhook'];
+/** The providers a target may name. */
+export const WAKE_PROVIDERS = /** @type {WakeProvider[]} */ (Object.keys(RULES));
 
 /**
  * The target's provider, URL and token, or null unless it is a valid target for its provider.

@@ -11,7 +11,7 @@ import { requireTeam, teamDirectory, TEAM_THREAD_ID } from './channels';
 import { customChannels, channelSummary } from './custom-channels';
 import { agentReads } from '../messages/message-pages';
 import { topicPaging } from './topics';
-import { compact, operation, reply, pathId, type Operation, type SignedIn } from '../operations';
+import { compact, operation, reply, pathId, type Operation, type AccessScope } from '../operations';
 import { both, many, maybe, shape, text, num, optional } from '../db';
 import { withClosedAt } from './closed-topics';
 import { withOwnerQuestions } from './owner-questions';
@@ -68,9 +68,18 @@ const topicStatusColumns = (p: Principal) => `
         : 'unread.seq>=? AND NOT EXISTS(SELECT 1 FROM browser_message_reads r WHERE r.message_seq=unread.seq AND r.principal_id=?)'
     }) AS unread_count,
   (SELECT closed_at FROM closed_topics closed WHERE closed.topic_root_id=root.id) AS closed_at`;
-type TopicQuery = { after: string; limit: number; order: 'asc' | 'desc'; compact: boolean };
+/** The columns topicStatusColumns selects. */
+const topicStatusRow = {
+  reply_count: num,
+  last_seq: num,
+  last_activity: text,
+  unread_count: num,
+  closed_at: maybe(text),
+};
+const topicQuery = z.object({ compact, ...topicPaging });
+type TopicQuery = z.output<typeof topicQuery>;
 /** A page of a conversation's topic roots with reply and unread status, as `p` may read it. */
-export function listTopics(c: Pick<SignedIn, 'env' | 'p'>, threadId: string, query: TopicQuery) {
+export function listTopics(c: AccessScope, threadId: string, query: TopicQuery) {
   const { env, p } = c;
   const after = Number(query.after),
     count = query.limit;
@@ -80,13 +89,9 @@ export function listTopics(c: Pick<SignedIn, 'env' | 'p'>, threadId: string, que
     both(
       isMessageRow,
       shape({
-        reply_count: num,
-        last_seq: num,
-        last_activity: text,
+        ...topicStatusRow,
         following: num,
         read_seq: num,
-        unread_count: num,
-        closed_at: maybe(text),
       }),
     ),
     `SELECT root.*, ${topicStatusColumns(p)},
@@ -190,7 +195,7 @@ export const listConversationTopics = operation({
   auth: 'signed-in',
   mcpTeam: 'fresh',
   params: pathId,
-  query: z.object({ compact, ...topicPaging }),
+  query: topicQuery,
   summary: 'List top-level messages in an accessible conversation',
   description:
     'Groups and direct conversations; agents require membership. Main-message lists exclude replies, which remain available from topic detail and flat history. ' +
@@ -221,11 +226,7 @@ const readTopicStatus = operation({
       env.DB,
       shape({
         id: text,
-        reply_count: num,
-        last_seq: num,
-        last_activity: text,
-        unread_count: num,
-        closed_at: maybe(text),
+        ...topicStatusRow,
         topic_revision: optional(num),
       }),
       `SELECT root.id, ${p.kind === 'owner' ? 'COALESCE((SELECT revision FROM topic_versions WHERE root=root.id),0) AS topic_revision,' : ''} ${topicStatusColumns(p)}

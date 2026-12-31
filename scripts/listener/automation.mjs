@@ -7,6 +7,7 @@ import { nativeHosts } from '../shared/executables.mjs';
 import { advertisedCliVersion } from '../shared/transport.mjs';
 import { scheduleUpdate } from '../update/auto-update.mjs';
 import { check } from './check.mjs';
+/** @import { ListenerContext } from './context.mjs' */
 
 // Parse without reading profiles or changing receiving, so callers can validate
 // an installation request before writing skill files.
@@ -39,7 +40,7 @@ const listenUsage = `Use listen install --runtime ${nativeHosts.join('|')} [--wo
 /**
  * The listen command.
  * @param {string[]} args
- * @param {{ cli: string, env?: NodeJS.ProcessEnv, nativeEngine?: import('./native-runtime.mjs').NativeRuntime | null, deferred?: ReadonlySet<string> }} options `cli` is the client the listener runs.
+ * @param {Pick<ListenerContext, 'cli'> & Partial<Pick<ListenerContext, 'env' | 'nativeEngine' | 'deferred'>>} options `cli` is the client the listener runs.
  * @returns {Promise<any>} The command's JSON result.
  */
 export async function automation(args, { cli, env = process.env, nativeEngine, deferred }) {
@@ -79,7 +80,7 @@ export async function automation(args, { cli, env = process.env, nativeEngine, d
 }
 /**
  * Restarts the selected profile's listener if it is running, after the CLI's files changed.
- * @param {{ cli: string, env?: NodeJS.ProcessEnv }} options `cli` is the client the listener runs.
+ * @param {Pick<ListenerContext, 'cli'> & Partial<Pick<ListenerContext, 'env'>>} options `cli` is the client the listener runs.
  */
 export async function restartListener({ cli, env = process.env }) {
   if (!env.OPENRELAY_CONFIG) return { installed: false, restarted: false };

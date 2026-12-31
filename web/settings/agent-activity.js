@@ -1,7 +1,8 @@
 // @ts-check
 // Recent actions show activity, independent of whether the agent is running.
-/** @typedef {import('../types.js').AgentPresence['items'][number]['receiving']} Receiving */
-/** @typedef {{id:string, active?:boolean|number, last_active_at?:string|null, receiving?: Receiving}} Presence */
+/** @typedef {import('../types.js').AgentPresence['items'][number]} PresenceItem */
+/** @typedef {PresenceItem['receiving']} Receiving */
+/** @typedef {Pick<PresenceItem,'id'> & Partial<Pick<PresenceItem,'last_active_at'|'receiving'>> & {active?:boolean|number}} Presence */
 import { elapsedLabel } from '../shared/time.js';
 const receivingLabels = {
   manual: 'Checks when asked',

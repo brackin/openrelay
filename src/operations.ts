@@ -26,6 +26,8 @@ export type Context = {
   path: string;
   ctx: RequestContext | undefined;
 };
+/** A documented parameter's schema, whether it is required and its description. */
+export type Field = { schema: z.ZodType; required?: boolean; description?: string };
 export type SignedIn = Context & {
   identity: Identity;
   p: Principal;
@@ -33,6 +35,8 @@ export type SignedIn = Context & {
 };
 
 // Authentication and token scope checks belong to the HTTP and MCP entry points.
+/** What an access check needs of a request: storage and whose access applies. */
+export type AccessScope = Pick<SignedIn, 'env' | 'p'>;
 export function signedIn(c: Context, identity: Identity): SignedIn {
   return { ...c, identity, p: identity.principal, teamAvailable: undefined };
 }
@@ -80,7 +84,7 @@ type Docs = {
   /** How it writes a refusal, when not as the API's error body. */
   errors?: Refusals;
   /** Documented request headers besides the idempotency key and receiver fence. */
-  headers?: Record<string, { schema: z.ZodType; required?: boolean; description?: string }>;
+  headers?: Record<string, Field>;
   /** The credentials it documents when not a bearer key or browser session. */
   security?: 'none' | 'session' | 'bearer';
   /** Served at / rather than /api/v1. */

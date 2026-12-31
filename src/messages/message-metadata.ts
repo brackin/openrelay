@@ -1,5 +1,6 @@
 // Shared notification and reaction metadata for bounded read pages.
 import type { Env, Message, Page, Principal } from '../types';
+import type { AccessScope } from '../operations';
 import { many, num, shape } from '../db';
 import { decodedMessagePage } from '../store';
 import { withMessageReactions } from './reactions';
@@ -39,7 +40,7 @@ export function broadcastSequences(
 // Apply the final byte limit after every projection, including compact sender names.
 // The cursor and retrieval receipts must describe the same set of messages.
 export function withPageMetadata<T extends Page<MessageReference>>(
-  { env, p }: { env: Env; p: Principal },
+  { env, p }: AccessScope,
   page: T,
   compact = false,
 ) {

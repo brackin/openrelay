@@ -1,6 +1,14 @@
 // Presence, receiving and mailbox response shapes. The Settings UI imports their types only.
 import * as z from 'zod/v4';
-import { date, pagination, id, Message, nullableDate, nullableId } from '../api-schemas';
+import {
+  date,
+  pagination,
+  id,
+  Message,
+  nullableDate,
+  nullableId,
+  threadKind,
+} from '../api-schemas';
 import {
   AgentNotification,
   EventStreamStatus,
@@ -102,6 +110,13 @@ export const receivingResponse = z.union([
   z.object({ ...observationFields, items_version: itemsVersion, unchanged: z.literal(true) }),
 ]);
 
+/** The saved states. An unused invitation past its date reads as expired. */
+export const savedPairingStates = ['invited', 'pending', 'approved', 'rejected'] as const;
+export const PairingStatus = z.object({
+  principal_id: id,
+  status: z.enum([...savedPairingStates, 'expired']),
+});
+
 export const AgentMailbox = z.object({
   agent: z.object({
     id,
@@ -115,13 +130,10 @@ export const AgentMailbox = z.object({
     z.object({
       ...Message.shape,
       sender_name: id,
-      notify: z.literal('all').optional(),
-      inherited: z.literal(true).optional(),
-      requires_recipients: z.literal(true).optional(),
       acked_at: nullableDate,
       sender_avatar: z.string().nullable(),
       thread_title: z.string().min(0).max(120),
-      thread_kind: z.enum(['direct', 'group']),
+      thread_kind: threadKind,
     }),
   ),
   ...pagination,

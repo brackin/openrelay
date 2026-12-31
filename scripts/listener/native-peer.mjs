@@ -17,10 +17,11 @@ export class InterruptedTurn extends Error {
 const packet = (value) => value && typeof value === 'object' && !Array.isArray(value);
 
 /** A JSON-lines peer process with request/response correlation. */
+/** @typedef {{ cwd: string, env: NodeJS.ProcessEnv, timeout?: number, jsonrpc?: boolean }} PeerOptions */
 export class NativePeer {
   /**
    * @param {string[]} argv
-   * @param {{ cwd: string, env: NodeJS.ProcessEnv, timeout?: number, jsonrpc?: boolean }} options
+   * @param {PeerOptions} options
    */
   constructor(argv, { cwd, env, timeout = 300000, jsonrpc = false }) {
     this.jsonrpc = jsonrpc;

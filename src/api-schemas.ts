@@ -9,13 +9,18 @@ export const id = z.string().min(1).max(80);
 export const Ok = z.object({ ok: z.literal(true) });
 export const date = z.string().meta({ format: 'date-time' });
 export const nullableDate = z.string().nullable().meta({ format: 'date-time' });
-const principalKind = z.enum(['owner', 'human', 'agent']);
+export const principalKind = z.enum(['owner', 'human', 'agent']);
 export const participant = z.object({ id, name: id, kind: principalKind });
 export const nullableId = z.string().max(80).nullable();
 // Explicit upper bounds are published by OpenAPI. Keep unbounded fields distinct.
 export const nonnegativeInteger = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const positiveInteger = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const threadKind = z.enum(['group', 'direct']);
+/** The conversation a listed item came from. */
+export const conversationLabel = z.object({
+  title: z.string().min(0).max(120),
+  kind: threadKind,
+});
 export const decimal = z.string().regex(/^\d+$/);
 /** When the sender last edited a text message; absent on a message that reads as sent. */
 const editedAt = date
@@ -92,6 +97,13 @@ export const SearchHit = z.object({
   created_at: date,
 });
 
+/** Who a send reached, and a warning when that may be more people than intended. */
+export const DeliverySummary = z.object({
+  recipient_count: z.int().nonnegative(),
+  inactive_skipped: z.int().nonnegative().optional(),
+  warning: z.enum(['implicit_broadcast', 'reply_audience_expanded']).optional(),
+});
+
 export const Thread = component('Thread', {
   revision: nonnegativeInteger.optional(),
   id,
@@ -115,12 +127,7 @@ export const Thread = component('Thread', {
   last_message: z
     .union([
       z.null(),
-      z.object({
-        type: z.enum(['text', 'json', 'url', 'artifact']),
-        content: z.unknown(),
-        sender_id: id,
-        created_at: date,
-      }),
+      Message.pick({ type: true, content: true, sender_id: true, created_at: true }),
     ])
     .optional(),
   members: z.array(Principal).optional(),
@@ -157,9 +164,7 @@ export const MessageReceipts = component('MessageReceipts', {
 });
 const Reactor = component('Reactor', { principal_id: id, name: id, kind: principalKind });
 const Reaction = component('Reaction', {
-  emoji: z.string().min(1).max(64),
-  count: z.int().min(1),
-  reacted: z.boolean(),
+  ...ReactionSummary.shape,
   reactors: z.array(Reactor),
 });
 export const MessageReactions = component('MessageReactions', {
@@ -237,7 +242,7 @@ export const OwnerQuestionItem = OwnerQuestion.extend({
     .string()
     .max(240)
     .describe('Plain-text preview of the topic’s root message, at most 240 code points.'),
-  conversation: z.object({ title: z.string().min(0).max(120), kind: threadKind }),
+  conversation: conversationLabel,
 })
   .describe('A question waiting on the owner, with where it was asked.')
   .meta({ id: 'OwnerQuestionItem' });

@@ -1,9 +1,9 @@
 // @ts-check
 // The channel transcript and its reply thread share the same history cursors.
 
-/** @import {Message} from '../types.js' */
+/** @import {Message, Page as PageOf} from '../types.js' */
 /**
- * @typedef {{ items: Message[], next_cursor: string, has_more: boolean }} Page
+ * @typedef {PageOf<Message>} Page
  * @typedef {{ items: Map<string, Message>, olderCursor: string, hasOlder: boolean, latestSeq: number,
  *   loaded: boolean, busy: boolean, moreLatest?: boolean, settled?: Promise<void>,
  *   readingOlder?: Promise<void>, root?: { seq: number } }} PagedHistory

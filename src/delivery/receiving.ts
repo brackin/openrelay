@@ -1,8 +1,9 @@
 // Receiving observability: inbox-check activity, receiving status and agent presence.
 import type { Env } from '../types';
 import type { z } from 'zod/v4';
-import type { WakeWebhookStatus } from '../status-schemas';
-import { WEBHOOK_STATES } from '../../scripts/shared/routes.mjs';
+import type { OAuthClientStatus, WakeWebhookStatus } from '../status-schemas';
+import { WEBHOOK_PROVIDERS, WEBHOOK_STATES } from '../../scripts/shared/routes.mjs';
+import type { WakeAgent } from '../../server/outbox.mjs';
 import { agentWake } from '../../web/settings/wake-status.js';
 import {
   ignoreInternalWrites,
@@ -18,6 +19,7 @@ import {
 import { loopback, usableToken } from '../security';
 
 const timestamp = (value: unknown) => (typeof value === 'string' ? value : null);
+const knownProvider = literal(...WEBHOOK_PROVIDERS);
 const knownState = literal(...WEBHOOK_STATES);
 
 // Installed clients read this webhook envelope. Translate native observations
@@ -31,8 +33,7 @@ export function nativeWebhookStatus(
   else if (value.configured !== true) return null;
   const state = value.state === 'rate_limited' ? 'retrying' : value.state;
   return {
-    provider:
-      value.provider === 'claude' || value.provider === 'webhook' ? value.provider : 'grokbot',
+    provider: knownProvider(value.provider) ? value.provider : 'grokbot',
     state: knownState(state) ? state : 'unknown',
     attempts: typeof value.attempts === 'number' ? value.attempts : 0,
     last_attempt_at: timestamp(value.last_attempt_at),
@@ -80,7 +81,7 @@ function activeOAuthClients(env: Env) {
     ORDER BY g.created_at DESC`,
     new Date().toISOString(),
   );
-  const clients = new Map<string, { name: string; redirect_host: string; is_loopback: boolean }>();
+  const clients = new Map<string, z.infer<typeof OAuthClientStatus>>();
   for (const row of rows) {
     if (clients.has(row.principal_id)) continue;
     const uris = parseJsonColumn(row.redirect_uris);
@@ -134,12 +135,12 @@ const eventStreamStatus = (env: Env, id: string, active: number) => {
 };
 
 type WakeStatus = Record<string, unknown>;
-type WakePage = { id: string; active: number; pending: number; oldest: string | null }[];
 const unavailable = { supported: true, load_error: true, state: 'unavailable' };
 export interface WakeStatusService {
+  onMessage?(): void;
   status(principal: string): Promise<WakeStatus>;
   // Native services can read a whole page from this request's agent and delivery snapshot.
-  statusPage?(agents: WakePage): ReadonlyMap<string, WakeStatus>;
+  statusPage?(agents: WakeAgent[]): ReadonlyMap<string, WakeStatus>;
 }
 
 // Count outstanding attention once per recipient, excluding quiet mail. MCP's sequence
@@ -282,7 +283,7 @@ const PRESENCE_FIELDS = `${CONNECTED} AS connected, pending.created_at AS oldest
     COALESCE(pending.seq > ${Number.MAX_SAFE_INTEGER}, 0) AS overflow`;
 
 // An older host may lack batched observations. Avoid per-agent lookups on this hot path.
-function presenceWakes(service: WakeStatusService | undefined, agents: WakePage) {
+function presenceWakes(service: WakeStatusService | undefined, agents: WakeAgent[]) {
   if (!service) return () => null;
   const statuses = service.statusPage?.(agents);
   return (id: string) => {

@@ -15,7 +15,7 @@ import {
   type Refusal,
 } from '../operations';
 import { id } from '../api-schemas';
-import { BrowserNotification, sequence } from '../status-schemas';
+import { BrowserNotificationPage, sequence } from '../status-schemas';
 
 const addressed = `d.recipient_id=? AND d.wake_requested=1 AND m.sender_id<>?`;
 const changed = 'Your signed-in identity changed. Reopen notifications.';
@@ -157,13 +157,7 @@ const feed = operation({
     'latest_seq identifies this response’s latest addressed snapshot even on older pages, or 0 when empty. ' +
     'Fetching or opening the dropdown never marks read. Invalid/duplicate pagination returns 400. ' +
     'Responses use no-store.',
-  responses: z.object({
-    items: z.array(BrowserNotification),
-    unread_count: z.int().min(0),
-    latest_seq: sequence,
-    next_cursor: sequence,
-    has_more: z.boolean(),
-  }),
+  responses: BrowserNotificationPage,
   run({ env, p }, { query: { before = null, limit, unread_only: unreadOnly } }) {
     // Read snapshot counters first so a concurrent arrival is never accidentally
     // included in a later "mark all read" action using this response's cutoff.

@@ -9,7 +9,7 @@
 /** The oldest CLI that offers no command this server has removed. */
 export const minimumVersion = '0.1.75-simple.1';
 
-/** @type {{ version: string, changes: string[] }[]} */
+/** @type {import('../update/manifest.mjs').Release['notes']} */
 export const releaseNotes = [
   {
     version: 'next',

@@ -5,6 +5,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { validateWebhookUrl } from './webhook-fetch.mjs';
 /**
  * @typedef {{ url: string, secret: string, ttl: number }} Target
+ * @typedef {{principalId:string, tokenId:string, origin:string, expected?:string|null, requestKey?:string|null}} EventContext
  */
 export const EVENT = 'inbox.ready';
 const DEFAULT_TTL = 86400000,

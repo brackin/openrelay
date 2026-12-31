@@ -19,7 +19,7 @@ import {
   pathId,
   type Operation,
 } from '../operations';
-import { OwnerQuestionItem, OwnerQuestionState } from '../api-schemas';
+import { OwnerQuestionItem, OwnerQuestionState, threadKind } from '../api-schemas';
 
 const isOpenQuestion = shape({
   topic_root_id: text,
@@ -284,7 +284,7 @@ const isListedQuestion = both(
     type: text,
     content: text,
     conversation_title: text,
-    conversation_kind: literal('group', 'direct'),
+    conversation_kind: literal(...threadKind.options),
   }),
 );
 /** The open questions in conversations `p` may read, newest first, and how many there are. A DM the

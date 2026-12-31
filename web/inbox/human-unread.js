@@ -11,7 +11,7 @@ const READ_LIMIT = 100;
 /**
  * @typedef {{ message_ids: string[] } | { topic_id: string, through_seq: number }} ReadMark
  * @typedef {import('../types.js').UnreadConversation} UnreadConversation
- * @typedef {{ conversations:UnreadConversation[], unread_message_ids:string[] }} UnreadPage
+ * @typedef {import('../types.js').UnreadPage} UnreadPage
  * @typedef {import('../chat/chat-state.js').Branch} Branch
  * @typedef {{ id: string, through: number, current: () => boolean, replies: Branch['items'] }} OpenedTopic
  */

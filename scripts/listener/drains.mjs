@@ -18,6 +18,7 @@ import { processRun, connectionEnv, probeMailbox, identityState } from './contex
  * @typedef {{ principal: {id:string, kind:string, avatar?:unknown, created_at?:unknown}, coordination:{version:number, instructions:string} }} WakeContext
  * @typedef {{items: PendingMessage[], claims?:boolean, has_more?:boolean, context?: WakeContext}} PendingPage
  * @typedef {{envelope:IndependentRecipe['input_protocol'], changed:boolean}} Turn
+ * @typedef {{thread?:string, ids:string[]}} ReceiptBatch One receipt request: a thread's messages, or a single message.
  * @typedef {{message_id:string,state:string}} Claim
  * @typedef {{recipients?:{recipient_id:string, settled?:boolean, acked_at?:string|null}[]}} Receipt
  * @typedef {{ protocol: 'openrelay-wake-v1', identity: { url: string, principal_id: string }, instruction: string, messages: unknown[], has_more: boolean }} OpenRelayWakeEnvelope
@@ -58,7 +59,7 @@ function receiptGroups(messages) {
 /** @param {PendingMessage[]} messages */
 function receiptRequests(messages) {
   const { groups, singles } = receiptGroups(messages);
-  /** @type {{thread?:string, ids:string[]}[]} */
+  /** @type {ReceiptBatch[]} */
   const requests = [];
   for (const [thread, ids] of groups) {
     if (ids.length === 1) {
@@ -72,7 +73,7 @@ function receiptRequests(messages) {
   return requests;
 }
 
-/** @param {ListenerContext} ctx @param {{thread?:string,ids:string[]}} batch @returns {Promise<Receipt[]>} */
+/** @param {ListenerContext} ctx @param {ReceiptBatch} batch @returns {Promise<Receipt[]>} */
 async function readReceipts(ctx, { thread, ids }) {
   if (!thread) return [await ctx.api(route('get_message_receipts', ids[0]))];
   const { items } = await ctx.api(route('get_thread_receipts', thread), {
