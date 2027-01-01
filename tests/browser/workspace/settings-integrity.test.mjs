@@ -231,7 +231,8 @@ browserTest(
       route.fulfill({ status: 201, json: { token: { id: 'tok_123' } } }),
     );
     await page.click('#modal-submit');
-    await waitForAppIdle(page);
+    // The request can finish before the page validates the response and shows the error.
+    await page.locator('#modal-error').waitFor();
     assert.equal(await page.locator('#field-secret').count(), 0);
     assert.match(await page.textContent('#modal-error'), /key/i);
     await page.click('#modal-close');
@@ -239,7 +240,7 @@ browserTest(
       route.fulfill({ status: 201, json: { invite: { id: 'inv_123' } } }),
     );
     await page.click('#invite-human');
-    await waitForAppIdle(page);
+    await page.locator('#toast').waitFor();
     assert.equal(await page.locator('#field-secret').count(), 0);
     assert.match(await page.textContent('#toast'), /invitation/i);
   },
@@ -266,10 +267,10 @@ browserTest(
       }),
     );
     await page.click('#save-skill');
-    await waitForAppIdle(page);
+    await page.locator('#page-error-text').waitFor();
     assert.equal(await page.inputValue('#skill-instructions'), draft);
     assert.equal(await page.isVisible('#skill-instructions'), true);
-    assert.match(await page.textContent('#page-error'), /confirm/i);
+    assert.match(await page.textContent('#page-error-text'), /confirm/i);
     await page.reload();
     await page.locator('#skill-instructions').waitFor({ timeout: 5000 });
     assert.equal(await page.inputValue('#skill-instructions'), draft);
@@ -293,12 +294,12 @@ browserTest(
       route.fulfill({ json: { version: 1, instructions: 'Review handoffs' } }),
     );
     await page.click('#role-save');
-    await waitForAppIdle(page);
+    await page.locator('#role-save:enabled').waitFor();
     assert.equal(await page.inputValue('#voice-text'), 'Keep it brief');
     assert.match(await page.textContent('#role-status'), /confirm/i);
     assert.equal(await page.isEnabled('#role-save'), true);
     await page.click('#role-save');
-    await waitForAppIdle(page);
+    await page.locator('#role-status', { hasText: /saved/i }).waitFor();
     const saved = await api(path, owner.access_key);
     assert.equal(saved.instructions, 'Review handoffs');
     assert.equal(saved.voice, 'Keep it brief');
