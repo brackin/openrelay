@@ -158,6 +158,36 @@ test('replacing a pending invitation keeps one identity and cannot revive a disa
   await expectCall(401, '/me', { key });
 });
 
+test('an archived unused identity must be restored before replacing or redeeming an invitation', async () => {
+  const { principal, pairing } = await invite({ name: 'Archived invitee' });
+  const archive = (archived) =>
+    expectCall(200, '/principals/' + principal.id, {
+      method: 'PATCH',
+      body: { archived },
+    });
+  const body = { principal_id: principal.id, replace_pending: true };
+  await archive(true);
+  const replacement = await call('/pairings', { body });
+  assert.equal(replacement.status, 409);
+  assert.equal(replacement.data.error.code, 'agent_archived');
+  assert.equal((await redeem(pairing.code, proof())).status, 410);
+
+  // A replacement created by a previous release could already be outstanding.
+  db.prepare("UPDATE pairings SET status='invited' WHERE id=?").run(pairing.id);
+  await expectCall(410, '/pairings/resolve', { key: null, body: { code: pairing.code } });
+  assert.equal((await redeem(pairing.code, proof())).status, 410);
+  assert.equal(
+    db.prepare('SELECT 1 FROM tokens WHERE principal_id=?').get(principal.id),
+    undefined,
+  );
+  await archive(false);
+  const restored = await invite(body);
+  const joined = await redeem(restored.pairing.code, proof());
+  assert.equal(joined.status, 200);
+  assert.equal(joined.data.principal.active, 1);
+  assert.equal(joined.data.principal.archived_at, null);
+});
+
 test('invitation requests survive lost responses without exposing links or creating duplicates', async () => {
   const request_id = crypto.randomUUID();
   const path = '/pairings/status/' + request_id;

@@ -346,6 +346,7 @@ test(
       'queued wake-ups cannot be requested again',
     );
     assert.match(await page.locator('#wake-state').innerText(), /Inbox check queued/);
+    assert.match(await page.innerText('#wake-behavior'), /Inbox check queued/);
     assert.equal(f.mutations.length, 1);
     assert.equal(f.mutations[0].method, 'PUT');
     assert.equal(f.mutations[0].data.token, 'fixture-secret-only');
@@ -376,10 +377,12 @@ test(
       'Connected',
       'ACKed messages must not look stuck',
     );
+    assert.equal(await page.innerText('#wake-behavior'), 'Automatic notifications are on.');
     assert.equal(await page.locator('#wake-retry').isDisabled(), true);
     await page.locator('#wake-remove').click();
     await page.waitForFunction(() => document.querySelector('#wake-remove').hidden);
     assert.match(await page.locator('#wake-state').innerText(), /^Not connected/);
+    assert.equal(await page.innerText('#wake-behavior'), 'Messages wait for the next check.');
     f.setFailSave(true);
     await page.locator('#wake-url').fill('https://api2.cursor.sh/automations/webhook/rejected');
     await page.locator('#wake-token').fill('fixture-rejected-secret');

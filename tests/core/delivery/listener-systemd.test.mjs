@@ -547,6 +547,28 @@ test(
   },
 );
 
+test('invalid install settings, recipes and identities cannot enable user lingering', async (t) => {
+  const f = await fixture(t);
+  await f.loginctl({ 'show-user': { out: 'no' } });
+  const install = (...args) =>
+    f.run(['listen', 'install', '--runner-file', f.recipe, '--manager', 'systemd', ...args]);
+  assert.match((await install('--every', '1s')).error, /interval from 30s to 24h/);
+  const recipe = JSON.parse(await readFile(f.recipe, 'utf8'));
+  await writeFile(f.recipe, JSON.stringify({ ...recipe, timeout_seconds: 1 }));
+  assert.match((await install()).error, /timeout_seconds/);
+  await writeFile(f.recipe, JSON.stringify(recipe));
+  const profile = JSON.parse(await readFile(f.profile, 'utf8'));
+  await writeFile(f.profile, JSON.stringify({ ...profile, principal_id: 'agt_other' }));
+  assert.match((await install()).error, /does not match/);
+  assert.equal(existsSync(join(f.state, 'listener.json')), false);
+  assert.deepEqual(await f.loginctlCalls(), []);
+
+  await writeFile(f.profile, JSON.stringify(profile));
+  assert.equal((await install('--system')).code, 0);
+  assert.match((await install()).error, /between user and system units/);
+  assert.deepEqual(await f.loginctlCalls(), []);
+});
+
 test('Linux install enables user lingering by default and warns if refused', async (t) => {
   const f = await fixture(t);
   const username = userInfo().username;
@@ -660,6 +682,39 @@ test('Hermes setup defaults to terminal.cwd from HERMES_HOME/config.yaml unless 
   // Quoted ~/ path expands against HOME; '.' or missing paths fall back to null.
   await writeFile(join(hermesHome, 'config.yaml'), 'terminal:\n  cwd: "~/tilde-workspace"\n');
   assert.equal(await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }), tildeWorkspace);
+  for (const settings of [
+    '"terminal":\n  "cwd": "~/tilde-workspace"',
+    "'terminal': # terminal settings\n  'cwd': '~/tilde-workspace'",
+    'terminal: {cwd: "~/tilde-workspace"}',
+    'terminal: {nested: {cwd: "~/hermes-workspace"}, "cwd": "~/tilde-workspace", timeout: 1}',
+    'terminal: {\n  backend: local, # comment\n  cwd: "~/tilde-workspace"\n}',
+    '{"terminal":{"cwd":"~/tilde-workspace"}}',
+    '---\n  terminal: # local\n    {cwd: "~/tilde-workspace"}',
+    'defaults:\n  terminal: {cwd: "~/hermes-workspace"}\nterminal: {cwd: "~/tilde-workspace"}',
+    '  { "other": 1,\n    "terminal": { "cwd": "~/tilde-workspace" } }',
+  ]) {
+    await writeFile(join(hermesHome, 'config.yaml'), settings);
+    assert.equal(
+      await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }),
+      tildeWorkspace,
+      settings,
+    );
+  }
+  const special = "task #1, {user's files}";
+  await mkdir(join(f.root, special));
+  await writeFile(
+    join(hermesHome, 'config.yaml'),
+    `terminal: {backend: local, cwd: '~/task #1, {user''s files}'} # end`,
+  );
+  assert.equal(
+    await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }),
+    join(f.root, special),
+  );
+  await writeFile(
+    join(hermesHome, 'config.yaml'),
+    'terminal: {nested: [ {cwd: "~/hermes-workspace"} ]}\n',
+  );
+  assert.equal(await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }), null);
   await writeFile(join(hermesHome, 'config.yaml'), 'terminal:\n  cwd: .\n');
   assert.equal(await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }), null);
   await writeFile(

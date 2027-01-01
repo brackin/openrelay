@@ -21,6 +21,7 @@ import {
 } from './mcp-event-protocol.mjs';
 export { McpEventError } from './mcp-event-protocol.mjs';
 import { tx } from './sqlite.mjs';
+import { queueSubscription } from './wake-queues.mjs';
 import { activeStates } from './outbox.mjs';
 /**
  * @typedef {import('./outbox.mjs').QueueRow} QueueRow
@@ -249,7 +250,7 @@ export class McpEventsService extends McpEventDelivery {
       this.db
         .prepare('INSERT OR IGNORE INTO mcp_event_limits(principal_id) VALUES(?)')
         .run(binding.principal_id);
-      return this.queueSubscription(subscription);
+      return queueSubscription(this.db, subscription);
     });
     // Abort only after the new revision committed. An ordinary renewal keeps its lease.
     this.cancelDelivery(id, plan.revision);
@@ -313,44 +314,6 @@ export class McpEventsService extends McpEventDelivery {
         prior?.created_at ?? savedAt,
         savedAt,
       );
-  }
-  /**
-   * Queues current mail for a new or revived subscription, or one whose new secret may fix failed
-   * deliveries. A renewal keeps its queue.
-   * @param {Subscription} subscription
-   */
-  queueSubscription({ binding, id, savedAt, rotated, revived }) {
-    const restart =
-      revived ||
-      (rotated &&
-        !!this.db
-          .prepare("SELECT 1 FROM mcp_event_queue WHERE subscription_id=? AND state='failed'")
-          .get(id));
-    return this.db
-      .prepare(`INSERT INTO mcp_event_queue(subscription_id,target_seq,state,next_attempt_at,updated_at)
-          SELECT :id,COALESCE(MAX(message_seq),0),CASE WHEN MAX(message_seq) IS NOT NULL THEN 'queued' ELSE 'idle' END,
-            CASE WHEN MAX(message_seq) IS NOT NULL THEN :savedAt END,:savedAt
-          FROM deliveries WHERE recipient_id=:principal AND acked_at IS NULL AND wake_requested=1
-          ON CONFLICT(subscription_id) DO UPDATE SET
-            target_seq=MAX(target_seq,excluded.target_seq),
-            accepted_seq=CASE WHEN :restart THEN 0 ELSE accepted_seq END,
-            state=CASE WHEN :restart THEN excluded.state WHEN :rotated AND state='sending' THEN 'queued' ELSE state END,
-            next_attempt_at=CASE WHEN :restart THEN MAX(excluded.next_attempt_at,cooldown_until) WHEN :rotated AND state='sending' THEN MAX(:savedAt,cooldown_until) ELSE next_attempt_at END,
-            lease_id=CASE WHEN :releaseLease THEN NULL ELSE lease_id END,
-            lease_until=CASE WHEN :releaseLease THEN NULL ELSE lease_until END,
-            attempts=CASE WHEN :restart THEN 0 ELSE attempts END,
-            batch_seq=CASE WHEN :restart THEN NULL ELSE batch_seq END,
-            event_id=CASE WHEN :restart THEN NULL ELSE event_id END,
-            event_body=CASE WHEN :restart THEN NULL ELSE event_body END,
-            updated_at=excluded.updated_at RETURNING next_attempt_at`)
-      .get({
-        id,
-        savedAt,
-        principal: binding.principal_id,
-        restart: Number(restart),
-        rotated: Number(rotated),
-        releaseLease: Number(rotated || revived),
-      })?.next_attempt_at;
   }
   /** @param {EventContext} context @param {unknown} params */
   async unsubscribe(context, params) {

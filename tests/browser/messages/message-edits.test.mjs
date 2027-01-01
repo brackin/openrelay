@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   browserTest,
   holdRequest,
+  topicButton,
   trackRequests,
   waitForAppIdle,
 } from '../../helpers/native-browser.mjs';
@@ -150,6 +151,74 @@ async function openEdit(f) {
   return { message, row, field };
 }
 
+async function editIn(page, message, pane = '#messages') {
+  const row = page.locator(pane + ' .message[data-message="' + message.id + '"]');
+  await row.hover();
+  await row.locator('.message-edit-desktop').click();
+  const field = row.locator('.message-editor-field');
+  await field.waitFor();
+  return field;
+}
+
+async function switchTo(page, message, pending) {
+  await page.evaluate((id) => {
+    location.hash = 'thread=' + id;
+  }, message.thread_id);
+  await page.locator('#messages .message[data-message="' + message.id + '"]').waitFor();
+  await waitForAppIdle(page, pending);
+}
+
+browserTest(
+  'closing a topic frees Edit and preserves its draft and original version',
+  async (f) => {
+    const { page } = f;
+    const root = await f.send(f.muse, 'Source');
+    const reply = await f.send(f.owner, 'Reply', { reply_to: root.id });
+    const other = await f.send(f.owner, 'Another post');
+    await f.start();
+    await topicButton(page, root).click();
+    const field = await editIn(page, reply, '#topic-messages');
+    await field.fill('Unsaved version');
+    await page.click('#close-topic');
+    await field.waitFor({ state: 'detached' });
+    await (await editIn(page, other)).press('Escape');
+    await editElsewhere(f, reply, 'Change in another tab');
+    await topicButton(page, root).click();
+    await editIn(page, reply, '#topic-messages');
+    assert.equal(await field.inputValue(), 'Unsaved version');
+    const response = page.waitForResponse((r) => r.request().method() === 'PATCH');
+    await field.press('Enter');
+    assert.equal((await response).status(), 409);
+    await page.locator('#topic-messages .message-editor-error').waitFor();
+    assert.equal(await field.inputValue(), 'Unsaved version');
+    await field.press('Escape');
+    assert.match(await page.innerText('#topic-messages'), /Change in another tab/);
+  },
+);
+
+browserTest(
+  'a save finishing in a different chat cannot close or refocus the active editor',
+  async (f, t) => {
+    const { page } = f;
+    const dm = await f.send(f.owner, 'Private', { to: [f.muse.principal.id] });
+    const { message, field, row } = await openEdit(f);
+    const hold = await holdRequest(page, '**/api/v1/messages/' + message.id);
+    t.after(hold.release);
+    await field.press('Enter');
+    await switchTo(page, dm, await hold.requested);
+    const active = await editIn(page, dm);
+    await active.fill('Second draft');
+    hold.release();
+    await waitForAppIdle(page);
+    assert.equal(await active.inputValue(), 'Second draft');
+    assert.equal(await active.evaluate((node) => node === document.activeElement), true);
+    await active.press('Escape');
+    await switchTo(page, message);
+    assert.equal(await page.locator('#messages .message-editor-field').count(), 0);
+    assert.equal(await row.locator('.message-text').innerText(), 'My local draft');
+  },
+);
+
 // A second client saves as the same author, without touching the browser's network routes.
 async function editElsewhere(f, message, content) {
   const response = await fetch(f.base + '/api/v1/messages/' + message.id, {
@@ -237,6 +306,8 @@ browserTest(
   'retrying a committed edit reuses its key and verifies the current saved text',
   async (f) => {
     const { page } = f;
+    const dm = await f.send(f.owner, 'Private', { to: [f.muse.principal.id] });
+    const other = await f.send(f.owner, 'Another post');
     const { message, row, field } = await openEdit(f);
     const keys = [];
     await page.route('**/api/v1/messages/' + message.id, async (route) => {
@@ -249,6 +320,14 @@ browserTest(
     });
     await field.press('Enter');
     await row.locator('.message-editor-error').waitFor();
+    assert.equal(await field.inputValue(), 'My local draft');
+    await switchTo(page, dm);
+    await (await editIn(page, dm)).press('Escape');
+    await switchTo(page, message);
+    const next = await editIn(page, other);
+    assert.equal(await page.locator('#messages .message-editor-field').count(), 1);
+    await next.press('Escape');
+    await editIn(page, message);
     assert.equal(await field.inputValue(), 'My local draft');
     const retry = page.waitForResponse((response) => response.request().method() === 'PATCH');
     await field.press('Enter');

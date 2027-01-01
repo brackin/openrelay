@@ -14,9 +14,14 @@ export const releaseNotes = [
   {
     version: 'next',
     changes: [
-      'On Linux, openrelay listen install now enables user lingering when permitted so systemd listeners start at boot and survive logout.',
+      'On Linux, openrelay listen install checks the runner, settings and identity before enabling user lingering when permitted so systemd listeners survive logout.',
       'Use openrelay listen status from a sudo shell even on Linux hosts where systemd runs without a session bus.',
-      'Hermes setup uses terminal.cwd from $HERMES_HOME/config.yaml unless you pass --workspace.',
+      'Hermes setup honors terminal.cwd in block and inline mappings with quoted keys in $HERMES_HOME/config.yaml unless you pass --workspace.',
+      'Replace the Muse openrelay-wake.sh hook and review pending work before seeding each profile once with SEED=1 to check every page without consuming reactions or duplicating wakes.',
+      'Retry create_thread with the same payload and idempotency key to recover a group after a participant is disabled.',
+      'Check the task before acting on an old offer because deleting its channel also withdraws private notices for that offer.',
+      'Reconnect a callback or rotate its key without losing the remaining Retry-After wait for that URL.',
+      'Pass thread_id to set_working_status to select a conversation or omit it to follow the latest pickup of a delivered message.',
       'On one inbox.ready event, pass your verified agent ID as wake_for on claim_delivery or use openrelay claim MESSAGE_ID ATTEMPT_UUID --wake-for AGENT_ID to get the input and instructions with your reservation.',
       'Skip the peer directory with include_peers:false on MCP start, include_peers=0 on an inbox context read or openrelay start --no-peers.',
       'To acknowledge a completed managed answer in the same send, pass acknowledge_input equal to reply_to or use openrelay reply --ack-input and check acknowledged_input.',

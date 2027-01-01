@@ -111,12 +111,12 @@ type Push = {
   row: Subscription;
   endpoint: string;
   payload: RequestInit;
-  message: PushMessage | undefined;
+  seq: number | undefined;
 };
 /** Whether the push is still wanted: a retry must not resurrect a subscription disabled while the
- * first attempt was in flight, or alert for a message already read elsewhere. An invalid session's
+ * first attempt was in flight, or alert for a deleted or already read message. An invalid session's
  * subscription is forgotten. */
-function wanted(env: Env, { row, message }: Push) {
+function wanted(env: Env, { row, seq }: Push) {
   if (
     !exists(
       env.DB,
@@ -132,13 +132,15 @@ function wanted(env: Env, { row, message }: Push) {
     return false;
   }
   return (
-    message === undefined ||
-    !exists(
+    seq === undefined ||
+    exists(
       env.DB,
-      `SELECT 1 FROM browser_message_reads r JOIN messages m ON m.seq=r.message_seq
-      WHERE r.principal_id=? AND m.id=?`,
+      `SELECT 1 FROM deliveries d JOIN messages m ON m.seq=d.message_seq
+      WHERE d.message_seq=? AND d.recipient_id=? AND d.wake_requested=1
+      AND NOT EXISTS (SELECT 1 FROM browser_message_reads r
+        WHERE r.principal_id=d.recipient_id AND r.message_seq=d.message_seq)`,
+      seq,
       row.principal_id,
-      message.id,
     )
   );
 }
@@ -256,22 +258,38 @@ async function eachConcurrently<T>(items: T[], work: (item: T) => Promise<void>)
 }
 
 type Device = Decoded<typeof isPushSubscription>;
-type PushOptions = { thread: string; origin: string; send?: typeof fetch; message?: PushMessage };
+type PushOptions = {
+  thread: string;
+  origin: string;
+  send?: typeof fetch;
+  // Only a committed delivery supplies a sequence. Generic alerts can still carry a topic link.
+  message?: PushMessage & Partial<Pick<Message, 'seq'>>;
+};
 const inFlight = new WeakMap<Env['DB'], Map<string, Promise<void>>>();
 
-// Reserve the whole batch before yielding to encryption. A second job may overlap only
-// some devices, including devices still waiting for a worker slot. Join their retries too.
 export async function notifyPush(env: Env, recipients: string[], options: PushOptions) {
   if (!recipients.length) return;
   const subscriptions = humanSubscriptions(env, recipients);
   if (!subscriptions.length) return;
   const { message, thread } = options;
   const snapshot = message ? committedMessage(env, message, thread) : null;
+  // A committed message must never fall back to a generic alert after deletion.
+  if (message?.seq !== undefined && message.seq !== snapshot?.seq) return;
   if (!snapshot) return sendBatch(env, subscriptions, { ...options, snapshot });
+  return sendMessageBatch(env, subscriptions, { ...options, snapshot });
+}
 
+// Reserve the whole batch before yielding to encryption. A second job may overlap only
+// some devices, including devices still waiting for a worker slot. Join their retries too.
+async function sendMessageBatch(
+  env: Env,
+  subscriptions: Device[],
+  options: PushOptions & { snapshot: Snapshot },
+) {
   const pending = inFlight.get(env.DB) ?? new Map<string, Promise<void>>();
   inFlight.set(env.DB, pending);
-  const key = (row: Device) => JSON.stringify([snapshot.seq, row.endpoint_hash, row.generation]);
+  const key = (row: Device) =>
+    JSON.stringify([options.snapshot.seq, row.endpoint_hash, row.generation]);
   const jobs = new Set<Promise<void>>();
   const fresh = subscriptions.filter((row) => {
     const active = pending.get(key(row));
@@ -279,7 +297,7 @@ export async function notifyPush(env: Env, recipients: string[], options: PushOp
     return !active;
   });
   if (fresh.length) {
-    const job = sendBatch(env, fresh, { ...options, snapshot }).finally(() => {
+    const job = sendBatch(env, fresh, options).finally(() => {
       for (const row of fresh) pending.delete(key(row));
     });
     for (const row of fresh) pending.set(key(row), job);
@@ -325,7 +343,7 @@ async function sendBatch(
         { endpoint, expirationTime: null, keys: { p256dh: row.p256dh, auth: row.auth } },
         { subject: origin, publicKey: config.public_key, privateKey: config.private_key },
       );
-      await deliver(env, { row, endpoint, payload, message }, send);
+      await deliver(env, { row, endpoint, payload, seq: snapshot?.seq }, send);
     } catch {
       deferred();
     }

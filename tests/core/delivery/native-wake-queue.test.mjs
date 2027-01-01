@@ -723,6 +723,145 @@ test('manual retry does not invalidate an active lease or change its uncertain r
   assert.equal(attempts[0].headers['Idempotency-Key'], attempts[1].headers['Idempotency-Key']);
 });
 
+test('a provider wait survives native disconnect and restart, scoped to the original URL', async (t) => {
+  const calls = [];
+  const fetcher = async (url) => {
+    calls.push(url);
+    return calls.length === 1
+      ? new Response(null, { status: 429, headers: { 'Retry-After': '90' } })
+      : new Response(null, { status: 200 });
+  };
+  const f = await fixture(t, { fetcher });
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.runDue();
+  const deadline = f.clock() + 90000;
+  assert.equal(f.row().retry_after, deadline);
+  await f.wake.configure('a', null);
+  assert.equal(f.db.prepare('SELECT * FROM native_wake_targets').get(), undefined);
+  const saved = f.db.prepare('SELECT * FROM wake_retry_deadlines').get();
+  assert.match(saved.destination, /^native_[a-f0-9]{64}$/);
+  assert.equal(saved.retry_after, deadline);
+  await f.wake.close();
+
+  const restarted = new NativeWakeDispatcher(f.db, { clock: f.clock, fetcher });
+  try {
+    f.advance(61000);
+    const other = { ...target, url: target.url + '-other' };
+    await restarted.configure('a', other);
+    await restarted.runOnce();
+    assert.deepEqual(calls, [target.url, other.url]);
+    await restarted.configure('a', { ...target, token: 'new-fixture-key' });
+    assert.equal(f.row().next_attempt_at, deadline);
+    f.advance(28999);
+    await restarted.runOnce();
+    assert.equal(calls.length, 2);
+    f.advance(1);
+    await restarted.runOnce();
+    assert.deepEqual(calls, [target.url, other.url, target.url]);
+    await restarted.configure('a', other);
+    assert.equal(f.db.prepare('SELECT * FROM wake_retry_deadlines').get(), undefined);
+  } finally {
+    await restarted.close();
+  }
+});
+
+test('a final Retry-After follows its callback while the local cooldown follows the agent', async (t) => {
+  const calls = [];
+  const f = await fixture(t, {
+    fetcher: async (url) => {
+      calls.push(url);
+      return calls.length === 1
+        ? new Response(null, { status: 429, headers: { 'Retry-After': '90' } })
+        : new Response(null, { status: 200 });
+    },
+  });
+  await f.wake.configure('a', target);
+  await f.send();
+  f.db.exec("UPDATE native_wake_queue SET attempts=4 WHERE principal_id='a'");
+  await f.runDue();
+  const deadline = f.clock() + 90000;
+  assert.equal(f.row().state, 'failed');
+  await f.wake.retry('a');
+  assert.equal(f.row().next_attempt_at, deadline);
+  const other = { ...target, url: target.url + '-replacement' };
+  await f.wake.configure('a', other);
+  await f.wake.runOnce();
+  assert.deepEqual(calls, [target.url]);
+  f.advance(2000);
+  await f.wake.runOnce();
+  assert.deepEqual(calls, [target.url, other.url]);
+  await f.wake.configure('a', target);
+  assert.equal(f.row().next_attempt_at, deadline);
+});
+
+test('disabling an agent removes its credentials but preserves the provider wait on reconnect', async (t) => {
+  let calls = 0;
+  const f = await fixture(t, {
+    fetcher: async () =>
+      ++calls === 1
+        ? new Response(null, { status: 503, headers: { 'Retry-After': '90' } })
+        : new Response(null, { status: 200 }),
+  });
+  await f.wake.configure('a', target);
+  await f.send();
+  await f.runDue();
+  const deadline = f.clock() + 90000;
+  f.db.exec(
+    "UPDATE principals SET active=0 WHERE id='a'; UPDATE principals SET active=1 WHERE id='a'",
+  );
+  assert.equal((await f.wake.status('a')).configured, false);
+  f.advance(61000);
+  await f.wake.configure('a', { ...target, token: 'new-fixture-key' });
+  assert.equal(f.row().next_attempt_at, deadline);
+  await f.wake.runOnce();
+  assert.equal(calls, 1);
+  f.advance(29000);
+  await f.wake.runOnce();
+  assert.equal(calls, 2);
+});
+
+test('upgrading an existing native queue keeps its wait across disconnect without keeping credentials', async (t) => {
+  const directory = await tempDirectory(t, 'openrelay-wake-upgrade-');
+  for (const file of await readdir('migrations'))
+    if (file.endsWith('.sql') && file < '0079')
+      await copyFile(join('migrations', file), join(directory, file));
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  migrate(db, directory);
+  const stamp = Date.now(),
+    deadline = stamp + 90000;
+  db.exec("INSERT INTO principals(id,name,kind) VALUES('a','Desk','agent'),('b','Other','agent')");
+  db.prepare("INSERT INTO native_wake_targets VALUES('a','grokbot',?,?,'revision-1',?)").run(
+    target.url,
+    target.token,
+    new Date(stamp).toISOString(),
+  );
+  db.prepare(`INSERT INTO native_wake_queue(principal_id,state,next_attempt_at,retry_after,updated_at)
+    VALUES('a','retrying',?,?,?)`).run(deadline, deadline, new Date(stamp).toISOString());
+  migrate(db, 'migrations');
+  const wake = new NativeWakeDispatcher(db, { clock: () => stamp });
+  try {
+    await wake.configure('a', null);
+    assert.equal(db.prepare('SELECT * FROM native_wake_targets').get(), undefined);
+    await wake.configure('b', target);
+    await wake.configure('a', { ...target, token: 'replacement' });
+    const waits = db
+      .prepare('SELECT principal_id,retry_after FROM native_wake_queue ORDER BY principal_id')
+      .all();
+    assert.deepEqual(
+      waits.map((row) => [row.principal_id, row.retry_after]),
+      [
+        ['a', deadline],
+        ['b', 0],
+      ],
+    );
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally {
+    await wake.close();
+  }
+});
+
 test('Grok accepts only HTTP 200 and honors Retry-After on transient failure', async (t) => {
   let status = 429;
   const f = await fixture(t, {

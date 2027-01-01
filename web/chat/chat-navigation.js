@@ -17,6 +17,7 @@ import {
 } from './chat-state.js';
 import { absorbThread, threadMetadataPath } from './chat-people.js';
 import { saveDrafts } from './chat-drafts.js';
+import { forgetEditors, parkEditor } from '../messages/message-editing.js';
 import { captureFeedPosition } from './chat-scroll.js';
 import {
   actionSelector,
@@ -91,6 +92,7 @@ export function closeTopic(chat, { hash = true, focus = false } = {}) {
   motion.stop($('#topic-panel'));
   // The panel hides now; a copy of it slides out over where it was.
   if (!$('#topic-panel').hidden) motion.slideOut($('#topic-panel'));
+  parkEditor(state, $('#topic-panel'));
   receipts.invalidate();
   reactions.invalidate();
   state.branchSelection++;
@@ -174,6 +176,7 @@ export function leaveTranscript(chat, view, next = {}) {
   const { selected = state.selected, pending = null } = next;
   const changed = state.view !== view;
   saveDrafts(state);
+  parkEditor(state);
   keepTranscript(state);
   // Other views hide chat without rendering a new feed. Release the old rows there too.
   $('#messages').replaceChildren();
@@ -309,6 +312,7 @@ export function forgetConversation(chat, id) {
     }
   }
   state.transcripts.delete(id);
+  forgetEditors(state, id);
   saveDrafts(state);
   renderSidebar(chat);
 }
@@ -399,6 +403,7 @@ async function loadOpenedTopic(chat, focus) {
 // A new reply thread replaces the open one. Its root is the channel's copy until it loads.
 /** @param {Chat} chat @param {string} id @param {FeedPosition | undefined} position */
 function startBranch({ state, receipts, reactions }, id, position) {
+  parkEditor(state, $('#topic-panel'));
   receipts.invalidate();
   reactions.invalidate();
   state.rootStatusDirty = true;

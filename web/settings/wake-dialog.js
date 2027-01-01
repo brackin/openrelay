@@ -242,7 +242,6 @@ export class WakeDialog {
     this.clearMessages();
     const known = getReceiving(agent.id);
     $('#wake-agent-name').textContent = agent.name;
-    $('#wake-behavior').textContent = agentWakeSummary(known && agentWake(known)) + '.';
     $('details#wake-setup-details').open = true;
     this.method.value = openingMethod(known?.native_wake, known?.event_wake, savedHost(agent.id));
 
@@ -299,6 +298,12 @@ export class WakeDialog {
   render() {
     const state = this.session;
     if (!state) return;
+    const known = this.options.getReceiving(state.agent.id);
+    const receiving =
+      state.native || state.events
+        ? { native_wake: state.native, event_wake: state.events, event_stream: known?.event_stream }
+        : known;
+    $('#wake-behavior').textContent = agentWakeSummary(receiving && agentWake(receiving)) + '.';
     const chosen = this.method.value,
       shown = routine(chosen);
     $('#wake-events-panel').hidden = chosen !== 'events';

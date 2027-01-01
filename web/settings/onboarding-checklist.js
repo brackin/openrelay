@@ -150,8 +150,8 @@ function showNotifications(agent, setup) {
   const current = setup.connected ? agent : undefined;
   const status = observedStatus(agent, setup);
   const wake = status.wake?.state ?? 'unknown';
-  const repair = setupActions(current, wake, setup);
-  setText($('#setup-mode'), notificationStatus(status, setup.starting, repair));
+  const { repair, schedule } = setupActions(current, wake, setup);
+  setText($('#setup-mode'), schedule || notificationStatus(status, setup.starting, repair));
   $('#setup-mode').classList.toggle('needs-attention', repair);
   $('#setup-mode').classList.toggle('automatic', wake === 'connected');
   $('#setup-mode').classList.toggle(

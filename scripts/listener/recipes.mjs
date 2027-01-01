@@ -3,12 +3,14 @@
 // and the checks every recipe passes before install saves it.
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { access, readFile, stat } from 'node:fs/promises';
-import { join, resolve, isAbsolute } from 'node:path';
+import { access, stat } from 'node:fs/promises';
+import { resolve, isAbsolute } from 'node:path';
 import { nativeHosts, runtimeExecutable } from '../shared/executables.mjs';
 import { spawnSync } from 'node:child_process';
 import { privateDirectory } from '../shared/private-state.mjs';
 import { readJSON } from './context.mjs';
+import { hermesWorkspace } from './hermes.mjs';
+export { hermesWorkspace };
 
 /** @import {RunnerRecipe, NativeRecipe, AutomationFlags} from './context.mjs' */
 
@@ -57,80 +59,6 @@ function checkRuntime(runtime) {
     throw new Error(
       `Use --runtime ${nativeHosts.slice(0, -1).join(', ')} or ${nativeHosts.at(-1)}, or provide your runtime with --runner-file.`,
     );
-}
-/** @param {string} text */
-function unquoteDouble(text) {
-  try {
-    const value = JSON.parse(text);
-    return typeof value === 'string' ? value : null;
-  } catch {
-    return text.slice(1, -1);
-  }
-}
-/** Parses a single-line YAML scalar for Hermes terminal.cwd. @param {string} raw */
-function parseYamlScalar(raw) {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.startsWith('#')) return null;
-  if (trimmed[0] === "'") {
-    const m = /^'((?:[^']|'')*)'(?:\s*(?:#.*)?)?$/.exec(trimmed);
-    return m ? m[1].replaceAll("''", "'") : null;
-  }
-  if (trimmed[0] === '"') {
-    const m = /^"((?:[^"\\]|\\.)*)"(?:\s*(?:#.*)?)?$/.exec(trimmed);
-    return m ? unquoteDouble('"' + m[1] + '"') : null;
-  }
-  return trimmed.split(/\s+#/, 1)[0].trim();
-}
-/** Extracts the raw scalar under top-level terminal.cwd in a YAML config. @param {string} text */
-function terminalCwdScalar(text) {
-  let inTerminal = false;
-  /** @type {number | null} */
-  let childIndent = null;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim() || /^\s*#/.test(line)) continue;
-    const indent = line.length - line.trimStart().length;
-    if (!inTerminal) {
-      inTerminal = /^terminal\s*:\s*(?:#.*)?$/.test(line);
-      continue;
-    }
-    if (indent === 0) return null;
-    childIndent ??= indent;
-    const match = indent === childIndent ? /^cwd\s*:(.*)$/.exec(line.trimStart()) : null;
-    if (match) return parseYamlScalar(match[1]);
-  }
-  return null;
-}
-/** @param {string} path */
-async function existingDirectory(path) {
-  try {
-    return (await stat(path)).isDirectory() ? resolve(path) : null;
-  } catch {
-    return null;
-  }
-}
-/** @param {string} path */
-async function readSmallFile(path) {
-  try {
-    const info = await stat(path);
-    return info.isFile() && info.size <= 262144 ? await readFile(path, 'utf8') : null;
-  } catch {
-    return null;
-  }
-}
-const IGNORED_CWD = new Set(['', '.', 'null', '~']);
-/**
- * Reads Hermes's configured terminal.cwd from $HERMES_HOME/config.yaml when present and valid.
- * @param {NodeJS.ProcessEnv} env
- * @returns {Promise<string | null>}
- */
-export async function hermesWorkspace(env = process.env) {
-  const home = env.HOME || homedir();
-  const text = await readSmallFile(join(env.HERMES_HOME || join(home, '.hermes'), 'config.yaml'));
-  if (!text) return null;
-  const value = terminalCwdScalar(text);
-  if (!value || IGNORED_CWD.has(value)) return null;
-  const expanded = value.startsWith('~/') ? join(home, value.slice(2)) : value;
-  return isAbsolute(expanded) ? existingDirectory(expanded) : null;
 }
 /**
  * @param {string} runtime

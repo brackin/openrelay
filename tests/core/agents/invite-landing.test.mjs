@@ -113,7 +113,7 @@ test('Muse setup joins via CLI and includes the 5-second openrelay-wake.sh scrip
     'openrelay-wake.sh',
     'SEED=1 OPENRELAY_PROFILE=agt_muse',
     'every 5 seconds',
-    'openrelay inbox --page --attention-only --managed --compact',
+    'openrelay inbox --attention-only --managed --compact',
     'exit 10',
   ])
     assert.ok(autoPrompt.includes(token), token);

@@ -69,7 +69,7 @@ export function setupNotifications(render, notify, target) {
   }
   /** @param {string} id */
   function starting(id) {
-    if (!id || pending !== id || notificationChoice(id) === 'manual') return false;
+    if (!id || pending !== id || ['manual', 'muse'].includes(notificationChoice(id))) return false;
     if (!timer)
       timer = window.setTimeout(() => {
         expect('');
@@ -86,17 +86,17 @@ export function setupNotifications(render, notify, target) {
   return { expect, starting, reset };
 }
 
-/** @param {Agent | null | undefined} agent @param {WakeState} wake */
-function repairText(agent, wake) {
-  if (!agent || wake !== 'waiting') return '';
-  return notificationFix(location.origin, agent.id, notificationChoice(agent.id));
-}
-
 /** @param {'setup'|'test'} step @param {Agent | null | undefined} agent @param {WakeState} wake */
 export function showRepair(step, agent, wake) {
   const field = $(`textarea#${step}-fix`);
   const button = $('#' + step + '-repair');
-  const text = repairText(agent, wake);
+  const host = agent && wake === 'waiting' ? notificationChoice(agent.id) : '';
+  // A local timer opens no connection to Relay, even when it works.
+  const schedule =
+    host === 'muse'
+      ? 'Relay can’t verify the local schedule. Check the 5-second wake hook in Muse.'
+      : '';
+  const text = agent && !schedule ? notificationFix(location.origin, agent.id, host) : '';
   if (text !== field.value) {
     field.value = text;
     $('#' + step + '-copy-result').textContent = '';
@@ -104,7 +104,7 @@ export function showRepair(step, agent, wake) {
   $('#' + step + '-fix-preview').hidden = !text;
   button.hidden = !text && wake !== 'attention';
   setText(button, text && agent ? 'Copy fix for ' + agent.name : 'Fix notifications');
-  return !button.hidden;
+  return { repair: !button.hidden, schedule };
 }
 
 /** @param {string} id @param {string} host @param {boolean} visible */
@@ -130,7 +130,7 @@ function needsInstructions(agent, mode) {
 export function setupActions(agent, wake, { host, mode, starting }) {
   const id = agent?.id ?? '';
   const autoWake = remoteOption(id, host, !!agent && wake === 'waiting');
-  const repair = showRepair('setup', starting ? null : agent, wake);
+  const { repair, schedule } = showRepair('setup', starting ? null : agent, wake);
   const copy = $('#copy-setup');
   copy.hidden = repair || !needsInstructions(agent, mode);
   $('#setup-test').className = repair || !copy.hidden ? 'text-button' : 'button primary small';
@@ -140,5 +140,5 @@ export function setupActions(agent, wake, { host, mode, starting }) {
     field.value = text;
     $('#setup-copy-result').textContent = '';
   }
-  return repair;
+  return { repair, schedule };
 }

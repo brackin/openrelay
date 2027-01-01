@@ -375,6 +375,25 @@ test('a status is a heartbeat: it keeps long work showing, and a post after it s
   assert.deepEqual(await shown(), []);
 });
 
+test('reading history delivered only to a peer does not redirect an unscoped heartbeat', async (t) => {
+  const f = await workingFixture(t);
+  const history = await f.post({ thread_id: 'thr_team', mentions: [f.a.id] }, f.owner);
+  const dm = await f.post({ to: [f.b.id] }, f.owner);
+  await f.pickUp(f.b);
+  await f.expectCall(200, '/messages/' + history.id, { key: f.b.key });
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+  f.db
+    .prepare('UPDATE message_reads SET read_at=CASE WHEN message_seq=? THEN ? ELSE ? END')
+    .run(dm.seq, ago(9), ago(5));
+  assert.deepEqual(await f.who(), {});
+  await f.expectCall(200, '/me/working', {
+    method: 'PUT',
+    key: f.b.key,
+    body: { text: 'Checking the DM' },
+  });
+  assert.deepEqual(await f.who(), { [dm.thread_id]: [f.b.id] });
+});
+
 test('unscoped heartbeats resolve tied pickups separately for each agent and follow new reads', async (t) => {
   const f = await workingFixture(t);
   seedProjectChannel(f.db);
@@ -579,11 +598,30 @@ test('migration 0038 indexes existing reads unchanged, and the working query nev
       if (parent === beat.id && detail === 'SCAN ws') continue;
       assert.doesNotMatch(
         detail,
-        /^SCAN (r|hr|br|q|m|hm|bm|d|s|a|x|tm|re|rm|ws)\b/,
+        /^SCAN (r|hr|br|bd|q|m|hm|bm|d|s|a|x|tm|re|rm|ws)\b/,
         'working reads must use indexed history lookups',
       );
     }
   }
+});
+
+test('a later peer broadcast on the same inbox page cannot change the working topic', async (t) => {
+  const f = await workingFixture(t);
+  const root = await f.post({ thread_id: 'thr_team', mentions: [f.a.id] }, f.owner);
+  const reply = await f.post({ reply_to: root.id, mentions: [f.b.id] }, f.owner);
+  const broadcast = await f.post({ thread_id: 'thr_team' }, f.c);
+  await f.pickUp(f.b);
+  const reads = f.db
+    .prepare(
+      'SELECT message_seq, read_at FROM message_reads WHERE principal_id=? ORDER BY message_seq',
+    )
+    .all(f.b.id);
+  assert.deepEqual(
+    reads.map((row) => row.message_seq),
+    [reply.seq, broadcast.seq],
+  );
+  assert.equal(reads[0].read_at, reads[1].read_at);
+  assert.equal((await f.working()).threads[0].agents[0].topic_root_id, root.id);
 });
 
 test('a pickup in a reply thread names that thread, and the latest pickup decides it', async (t) => {

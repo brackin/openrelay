@@ -19,8 +19,7 @@ export function wakeSettlementSql({ key, table }, recover = false) {
   const owner = native
     ? 'principal_id'
     : '(SELECT principal_id FROM mcp_event_subscriptions WHERE id=subscription_id)';
-  const earliest =
-    "MAX(:now,cooldown_until,CASE WHEN state='retrying' THEN retry_after ELSE 0 END)";
+  const earliest = 'MAX(:now,cooldown_until,retry_after)';
   return `UPDATE ${table} SET next_attempt_at=${earliest},updated_at=:updated
     WHERE ${recover ? "state IN ('queued','retrying')" : filter}
     AND lease_id IS NULL AND next_attempt_at>${earliest}
@@ -45,13 +44,16 @@ export function failLeasedBatch(queue, row, { claim, attempt, stamp }) {
   const { lease, batchSeq } = claim;
   const { retryAfter, status } = attempt;
   const { table, key, time } = queue.transport;
+  // An MCP queue belongs to one URL. A native queue can change destinations,
+  // so its per-agent cooldown must stay separate from the provider's wait.
+  const cooldown = queue.transport.subscriptions ? retryAfter : 0;
   tx(queue.db, () => {
     const released = queue.write(
       `UPDATE ${table} SET lease_id=NULL,lease_until=NULL,retry_after=?,
         cooldown_until=MAX(cooldown_until,?),last_http_status=?,updated_at=?
       WHERE ${key}=? AND lease_id=?`,
       retryAfter,
-      retryAfter,
+      cooldown,
       status,
       time(stamp),
       row[key],

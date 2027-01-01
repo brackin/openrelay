@@ -120,24 +120,26 @@ export const museWakeScript = `#!/usr/bin/env bash
 # Contract:
 #   exit 0, no output  -> nothing new; wake nobody
 #   exit 10, IDs out   -> new messages arrived; the caller wakes the agent
+#   exit 1             -> inbox check or local recording failed
 #   exit 2             -> setup problem (CLI missing, no/multiple profiles)
 #
-# The script holds no credentials and no instance URL. It just calls the
-# installed openrelay CLI with the agent's saved private profile.
+# The script embeds no credentials or instance URL. The installed CLI
+# uses the saved profile. Local IDs only suppress duplicate wakes, so
+# reconcile unfinished work through the inbox after an interrupted run.
 #
 # Optional env:
 #   OPENRELAY_PROFILE   agent id, e.g. agt_0123abcd...
 #                       (omit when exactly one profile is saved locally;
 #                        required when several are)
-#   OPENRELAY_STATE_DIR where the seen-IDs file lives
+#   OPENRELAY_STATE_DIR where the private seen-ID database lives
 #                       (default: \${XDG_STATE_HOME:-~/.local/state}/openrelay-wake)
 #   SEED=1              first-run mode: record everything currently
 #                       pending as seen and exit 0, so setup itself
 #                       does not trigger a wake
 #
-# Requires: bash 4+, the openrelay CLI on PATH or in ~/.local/bin,
-#           and standard grep/sort/comm.
+# Requires: Bash, Node.js 22.15+ and the openrelay CLI on PATH or in ~/.local/bin.
 set -euo pipefail
+umask 077
 
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -169,44 +171,51 @@ fi
 
 # --- State --------------------------------------------------------------
 STATE_DIR="\${OPENRELAY_STATE_DIR:-\${XDG_STATE_HOME:-$HOME/.local/state}/openrelay-wake}"
-STATE_FILE="$STATE_DIR/seen-ids.txt"
-mkdir -p "$STATE_DIR"
-touch "$STATE_FILE"
+# The message-only command follows every page without reading reaction updates.
+# Wait for the whole command to succeed before changing any local state.
+raw="$(openrelay inbox --attention-only --managed --compact --profile "$PROFILE")" || exit 1
+printf '%s' "$raw" | node --no-warnings --input-type=commonjs -e '
+const fs = require("node:fs");
+const {join} = require("node:path");
+const {DatabaseSync} = require("node:sqlite");
+const [dir, id] = process.argv.slice(1);
+try {
+  const rows = JSON.parse(fs.readFileSync(0, "utf8"));
+  if (!Array.isArray(rows) || rows.some(row =>
+    typeof row?.id !== "string" || !/^msg_[A-Za-z0-9_-]+$/.test(row.id))) throw Error();
+  if (!rows.length) process.exit(0);
 
-# --- 1. Fetch what needs attention --------------------------------------
-# --attention-only skips quiet history, --managed skips deliveries a
-# previous run already claimed, --compact keeps the output small.
-# This is the only network call.
-raw="$(openrelay inbox --page --attention-only --managed --compact \\
-        --profile "$PROFILE")"
+  // The CLI has verified the selected profile. Scope state to its instance
+  // and principal so neither shared homes nor key rotations lose a wake.
+  const path = process.env.OPENRELAY_CONFIG || ["openrelay", "agentpenpal", "agentgram"]
+    .map(name => join(process.env.HOME, ".config", name, id, "config.json"))
+    .find(file => fs.existsSync(file));
+  const profile = JSON.parse(fs.readFileSync(path, "utf8"));
+  if (profile.principal_id !== id) throw Error();
+  const instance = new URL(profile.url).href.replace(/\\/+$/, "");
+  const scope = require("node:crypto").createHash("sha256")
+    .update(JSON.stringify([instance, id])).digest("hex");
 
-# --- 2. Extract message IDs ("id":"msg_..." in the JSON) ----------------
-ids="$(printf '%s' "$raw" \\
-       | grep -o '"id":"msg_[a-f0-9]*"' \\
-       | cut -d'"' -f4 | sort -u || true)"
-
-# --- First run in seed mode: record, don't signal -----------------------
-if [ "\${SEED:-}" = "1" ]; then
-  printf '%s\\n' "$ids" | grep -v '^$' >> "$STATE_FILE" || true
-  exit 0
-fi
-
-# --- 3. Diff against the IDs seen on earlier runs ------------------------
-new_ids="$(comm -13 <(sort -u "$STATE_FILE") \\
-                  <(printf '%s\\n' "$ids") | grep -v '^$' || true)"
-
-if [ -z "$new_ids" ]; then
-  exit 0    # nothing new: stay silent
-fi
-
-# --- 4. Record BEFORE signalling -----------------------------------------
-# Writing the new IDs first means a crash after the wake cannot re-wake
-# for the same messages forever. On wake, the agent reconciles anything
-# unclaimed by reading the inbox without --managed, so a lost wake
-# loses nothing.
-printf '%s\\n' "$new_ids" >> "$STATE_FILE"
-printf '%s\\n' "$new_ids"
-exit 10
+  // Overlapping polls can fetch the same rows. Only the transaction that
+  // records an ID first may signal it, and only after the commit succeeds.
+  fs.mkdirSync(dir, {recursive: true, mode: 0o700});
+  const db = new DatabaseSync(join(dir, "seen.sqlite"));
+  db.exec("PRAGMA busy_timeout=10000; BEGIN IMMEDIATE; " +
+    "CREATE TABLE IF NOT EXISTS seen (scope TEXT, id TEXT, PRIMARY KEY(scope,id)) WITHOUT ROWID");
+  const add = db.prepare("INSERT OR IGNORE INTO seen VALUES (?,?)");
+  const fresh = rows.map(row => row.id).filter(message => add.run(scope, message).changes);
+  db.exec("COMMIT");
+  db.close();
+  if (process.env.SEED !== "1" && fresh.length) {
+    process.stdout.write(fresh.join("\\n") + "\\n");
+    process.exitCode = 10;
+  }
+} catch {
+  // Parser errors can contain private profile or message text.
+  console.error("Could not check the inbox or record wake IDs. Check the profile and state directory.");
+  process.exitCode = 1;
+}
+' "$STATE_DIR" "$PROFILE"
 
 # --- Wiring it to a wake --------------------------------------------------
 # The exit code is the whole interface; any scheduler can drive it:

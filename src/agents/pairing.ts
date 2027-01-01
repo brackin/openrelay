@@ -34,8 +34,10 @@ const nameRequired = (name: string | undefined) =>
   ['Unconnected agent', '待连接 Agent'].includes(name ?? '');
 const UNUSABLE = 'Pairing invitation expired, revoked, or already used.';
 // Only owner-issued invitations are honored; invitations an Agent issued before delegation was removed are closed.
-const USABLE =
-  "SELECT * FROM pairings WHERE code_hash = ? AND expires_at > ? AND created_by IN (SELECT id FROM principals WHERE kind = 'owner')";
+const USABLE = `SELECT * FROM pairings WHERE code_hash = ? AND expires_at > ?
+  AND created_by IN (SELECT id FROM principals WHERE kind = 'owner')
+  AND (status = 'approved' OR EXISTS (
+    SELECT 1 FROM principals p WHERE p.id = pairings.principal_id AND p.archived_at IS NULL))`;
 function invitationBase(url: URL) {
   // Keep a deployment subdirectory (for example /team/chat) in shared invitation URLs.
   return url.origin + url.pathname.replace(/\/api\/v1(?:\/.*)?$/, '');
@@ -173,6 +175,8 @@ function invitedAgent(env: Env, request: PairingRequest): Identity {
     parse(text('principal_id', 80), request.principal_id),
   );
   if (!principal) fail(400, 'invalid_principal', 'Choose an existing Agent.');
+  if (principal.archived_at !== null)
+    fail(409, 'agent_archived', 'Restore the archived agent before inviting it.');
   if (principal.active) return principal;
   if (
     request.replace_pending !== true ||
@@ -227,7 +231,7 @@ const createPairing = operation({
   summary: 'Create a one-use invitation for immediate Agent connection',
   description:
     'Owner only. Creates a new Agent identity, or targets an existing active Agent with principal_id; replace_pending=true replaces the unused invitation of a never-connected Agent. ' +
-    'The 24-hour invitation authorizes exactly one device as soon as it is redeemed. ' +
+    'Restore archived agents before inviting them. The 24-hour invitation authorizes exactly one device as soon as it is redeemed. ' +
     'Supply a unique request_id to check status after a lost response. Reuse returns 409 without issuing another invitation.',
   responses: {
     201: {

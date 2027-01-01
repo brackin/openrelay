@@ -79,20 +79,20 @@ const createThread = operation({
   run(c, { body }) {
     const { env, p } = c;
     const members = [...new Set([p.id, ...body.members])];
-    const participants = activePrincipals(env, members);
     if (members.length < 2 || members.length > 32)
       fail(400, 'invalid_members', 'Choose 1–31 other participants.');
     const direct = body.kind === 'direct';
     if (direct && members.length !== 2)
       fail(400, 'invalid_members', 'A direct conversation has two participants.');
     let thread = direct ? directThreadId(members) : id('thr');
-    const name = direct ? peerName(participants, p.id) : parse(title, body.title);
     tx(env.DB, () => {
       const prior = beginWrite(c, body, thread);
       if (prior?.resource != null) {
         thread = prior.resource;
         return;
       }
+      const participants = activePrincipals(env, members);
+      const name = direct ? peerName(participants, p.id) : parse(title, body.title);
       openThread(env.DB, {
         id: thread,
         createdBy: p.id,

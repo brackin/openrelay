@@ -78,7 +78,7 @@ export const isAuthorizationRequest = shape({
   code_expires_at: maybe(text),
   consumed_at: maybe(text),
 });
-const ELIGIBLE = `(p.active = 1 OR (p.active = 0
+const ELIGIBLE = `p.archived_at IS NULL AND (p.active = 1 OR (p.active = 0
   AND NOT EXISTS (SELECT 1 FROM tokens t WHERE t.principal_id = p.id)
   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sender_id = p.id)
   AND EXISTS (SELECT 1 FROM pairings q WHERE q.principal_id = p.id AND q.status IN ('invited','pending') AND q.expires_at > ?)))`;

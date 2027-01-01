@@ -49,6 +49,53 @@ test('overlapping push jobs share one send per message and device', async (t) =>
   assert.equal(f.db.prepare('SELECT count(*) n FROM browser_message_reads').get().n, 0);
 });
 
+test('a channel deleted during a failed push gets no retry or delayed generic alert', async (t) => {
+  const f = await conversationFixture(t);
+  const created = await f.call('/channels', {
+    key: f.owner.key,
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+    body: { title: 'Plans', members: [f.a.id] },
+  });
+  const { thread } = created.data;
+  const message = await f.createMessage({ thread_id: thread.id, mentions: [f.owner.id] });
+  const headers = { Cookie: await f.session(), Origin: origin };
+  await f.expectCall(201, '/push/subscriptions', {
+    key: null,
+    headers,
+    body: await subscription(),
+  });
+  let attempts = 0;
+  const first = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const job = () =>
+    notifyPush(f.env, [f.owner.id], {
+      thread: thread.id,
+      origin,
+      message,
+      send: async () => {
+        attempts++;
+        first.resolve();
+        await resume.promise;
+        return new Response(null, { status: 503 });
+      },
+    });
+  const sending = job();
+  try {
+    await Promise.race([first.promise, sending]);
+    assert.equal(attempts, 1);
+    await f.expectCall(200, '/channels/' + thread.id, {
+      key: f.owner.key,
+      method: 'DELETE',
+      body: { title: thread.title, revision: thread.revision, last_message_seq: message.seq },
+    });
+  } finally {
+    resume.resolve();
+    await sending;
+  }
+  await job();
+  assert.equal(attempts, 1);
+});
+
 test('both callers await the same push retry, leaving a newer registration independent', async (t) => {
   const f = await conversationFixture(t);
   freezeSqlite(f.db);

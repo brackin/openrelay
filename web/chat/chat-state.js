@@ -68,7 +68,8 @@ export const TEAM_THREAD_ID = 'thr_team';
  *   drafts: Map<string, Draft>, draftGroups?: { saved: Map<string, string>, retry: boolean } | null,
  *   sending: Set<string | null>, closingTopics: Set<string>,
  *   awaitingReplies: {target:string,seq:number,started:number,selection:number,root?:string}[],
- *   editor: import('../messages/message-editing.js').Editor | null, syncing: boolean, forceSync: boolean, changes: Changes | null,
+ *   editor: import('../messages/message-editing.js').Editor | null, parkedEdits: Map<string, import('../messages/message-editing.js').Editor>,
+ *   syncing: boolean, forceSync: boolean, changes: Changes | null,
  *   details: Map<string, DetailLane>, detailsRevision: number, metadataAt: number, retryDelay: number, retryAt: number,
  *   working: Working, questions: Questions, edits: EditsLane, ownBrowserReads: bigint }} IdentityState
  * The page's own state, which outlives identities.
@@ -193,6 +194,7 @@ export function identityState(me, selected) {
     awaitingReplies: [],
     closingTopics: new Set(),
     editor: null,
+    parkedEdits: new Map(),
     syncing: false,
     forceSync: false,
     changes: null,

@@ -1,7 +1,6 @@
 // @ts-check
-// listen install, under lock.json. Every check runs before the first write: the process
-// manager, the runner recipe and its timeout, the interval, the existing installation and the
-// authenticated identity. Then it writes, in this order: the unit directory (systemd), the
+// listen install, under lock.json. Validate the flags, runner, existing installation and
+// authenticated identity before changing Linux user lingering. Then write the unit directory (systemd), the
 // recipe (runner.json) and the PATH launcher (bin/openrelay); then either stops the old
 // supervisor, saves the settings and starts a new one, or writes the units, saves the settings
 // and starts the units.
@@ -34,8 +33,7 @@ function requestedManager(f) {
  */
 export function validateInstallFlags(f) {
   checkRunnerFlags(f);
-  requestedManager(f);
-  interval(f.every);
+  return { requested: requestedManager(f), system: Boolean(f.system), seconds: interval(f.every) };
 }
 /** @param {NodeJS.ProcessEnv} env */
 async function waitForUserSystemd(env) {
@@ -66,11 +64,10 @@ async function ensureUserLinger(env, available) {
  * The requested process manager; auto prefers a usable systemd and enables user lingering on
  * Linux when permitted so user units start at boot and survive logout.
  * @param {NodeJS.ProcessEnv} env
- * @param {AutomationFlags} f
+ * @param {string} requested
+ * @param {boolean} system
  */
-async function chooseManager(env, f) {
-  const requested = requestedManager(f);
-  const system = Boolean(f.system);
+async function chooseManager(env, requested, system) {
   let available = requested !== 'process' && systemdAvailable(system, env);
   let lingerMissing = false;
   if (requested !== 'process' && !system)
@@ -83,18 +80,21 @@ async function chooseManager(env, f) {
     );
   if (manager === 'process' && system)
     throw Error('--system requires --manager systemd; omit --system for a background process.');
-  return { system, manager, lingerMissing };
+  return { manager, lingerMissing };
 }
 /**
  * A reinstall keeps the existing process manager and unit scope.
  * @param {ListenerSettings | null} settings
- * @param {{ manager: string, system: boolean }} requested
+ * @param {{ requested: string, system: boolean }} options
  */
-function keepInstallation(settings, { manager, system }) {
-  if (settings && (settings.manager || 'systemd') !== manager)
+function keepInstallation(settings, { requested, system }) {
+  if (!settings) return requested;
+  const manager = settings.manager || 'systemd';
+  if (requested !== 'auto' && manager !== requested)
     throw Error('Remove the existing listener before changing its process manager.');
-  if (settings && settings.system !== system)
+  if (settings.system !== system)
     throw new Error('Remove the existing listener before changing between user and system units.');
+  return manager;
 }
 /**
  * The listener's processes find this client first on PATH through bin/openrelay.
@@ -167,22 +167,23 @@ async function keepWorkspace(ctx, f) {
 }
 
 /**
- * Every check install makes before it writes anything; returns the recipe and the plan.
+ * Check the requested installation before setting up the workspace and host manager.
  * @param {ListenerContext} ctx
  * @param {AutomationFlags} f
  */
 async function prepare(ctx, f) {
-  const { system, manager, lingerMissing } = await chooseManager(ctx.env, f);
+  const options = validateInstallFlags(f);
+  const { system, seconds } = options;
+  const requested = keepInstallation(ctx.settings, options);
   const flags = await keepWorkspace(ctx, f);
   const runner = await installRunner(ctx.env, flags);
   const timeout = runnerTimeout(runner);
-  const seconds = interval(f.every);
-  keepInstallation(ctx.settings, { manager, system });
   await verifyIdentity(ctx);
   if (flags['isolated-workspace'] && runner.mode === 'native') {
     runner.cwd = await isolatedWorkspace(ctx.env, ctx.identity);
     runner.isolated_workspace = true;
   }
+  const { manager, lingerMissing } = await chooseManager(ctx.env, requested, system);
   /** @type {InstallPlan} */
   const plan = {
     manager,
