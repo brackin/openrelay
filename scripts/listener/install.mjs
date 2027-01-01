@@ -174,10 +174,10 @@ async function keepWorkspace(ctx, f) {
 async function prepare(ctx, f) {
   const options = validateInstallFlags(f);
   const { system, seconds } = options;
-  const requested = keepInstallation(ctx.settings, options);
   const flags = await keepWorkspace(ctx, f);
   const runner = await installRunner(ctx.env, flags);
   const timeout = runnerTimeout(runner);
+  const requested = keepInstallation(ctx.settings, options);
   await verifyIdentity(ctx);
   if (flags['isolated-workspace'] && runner.mode === 'native') {
     runner.cwd = await isolatedWorkspace(ctx.env, ctx.identity);
