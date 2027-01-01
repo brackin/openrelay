@@ -9,6 +9,8 @@ import { nativeHosts, runtimeExecutable } from '../shared/executables.mjs';
 import { spawnSync } from 'node:child_process';
 import { privateDirectory } from '../shared/private-state.mjs';
 import { readJSON } from './context.mjs';
+import { hermesWorkspace } from './hermes.mjs';
+export { hermesWorkspace };
 
 /** @import {RunnerRecipe, NativeRecipe, AutomationFlags} from './context.mjs' */
 
@@ -66,7 +68,8 @@ function checkRuntime(runtime) {
  */
 export async function runtimeRecipe(runtime, workspace, env = process.env) {
   checkRuntime(runtime);
-  let cwd = resolve(workspace || process.cwd());
+  const configured = !workspace && runtime === 'hermes' ? await hermesWorkspace(env) : null;
+  let cwd = resolve(workspace || configured || process.cwd());
   await access(cwd);
   const executable = await runtimeExecutable(runtime, env);
   if (!executable)

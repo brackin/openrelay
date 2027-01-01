@@ -55,3 +55,57 @@ browserTest(
     assert.match(remotePrompt, /inbox\.ready/);
   },
 );
+
+browserTest(
+  'Muse setup uses CLI join and embeds the 5-second openrelay-wake.sh script when auto-wake is checked',
+  async (f) => {
+    const { page, base } = f;
+    await f.signIn();
+    await page.goto(base + '/agents.html#connect-agent');
+
+    await page.click('[data-host="muse"]');
+    await page.waitForSelector('#agent-name');
+    assert.equal(await page.isVisible('#auto-wake-option'), true);
+    assert.equal(await page.isChecked('#agent-auto-wake'), true);
+    assert.equal(await page.isVisible('#with-mcp-option'), false);
+
+    await page.fill('#agent-name', 'Muse Desk');
+    await page.click('#create-agent');
+    await page.waitForSelector('#invitation');
+
+    const prompt = await page.inputValue('#invitation-packet');
+    assert.match(prompt, /openrelay join --invite '[^']+' --manual/);
+    assert.match(prompt, /openrelay-wake\.sh/);
+    assert.match(prompt, /SEED=1 OPENRELAY_PROFILE=agt_/);
+    assert.match(prompt, /every 5 seconds/);
+    assert.doesNotMatch(prompt, /openrelay listen status/);
+  },
+);
+
+browserTest(
+  'Grok Bot host preselects Grok Bot Routine in Automatic notifications for a connected agent',
+  async (f) => {
+    const { page, base } = f;
+    await f.signIn();
+    await page.goto(base + '/agents.html');
+    await page.evaluate(
+      (id) => localStorage.setItem('openrelay-agent-host:' + id, 'grokbot'),
+      f.muse.principal.id,
+    );
+    await page.goto(base + '/agents.html#connect-agent');
+    assert.match(await page.innerText('[data-host="grokbot"]'), /Grok Bot/);
+    await page.click('[data-host="grokbot"]');
+    assert.match(await page.innerText('#setup-guidance'), /Grok Bot needs a public HTTPS address/);
+    await page.selectOption('#setup-host', 'mcp');
+    await page.selectOption('#setup-agent', f.muse.principal.id);
+    await page.click('#setup-details > summary');
+    await page.click('#setup-notifications');
+    await page.waitForSelector('#wake-dialog[open]');
+    assert.equal(await page.inputValue('#wake-method'), 'grok');
+    assert.equal(await page.isVisible('#wake-grok-panel'), true);
+    assert.match(
+      await page.inputValue('#wake-grok-instructions'),
+      /Run this Routine when its webhook fires/,
+    );
+  },
+);

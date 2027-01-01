@@ -16,7 +16,7 @@ const MAX_IN_FLIGHT = 4;
 const HANDLING_MS = 45000;
 export const WINDOW_MS = 3600000;
 // The longest wait a provider may ask for with Retry-After.
-const MAX_DEFER_MS = 86400000;
+export const MAX_DEFER_MS = 86400000;
 export const activeStates = ['queued', 'sending', 'retrying', 'rate_limited'];
 
 /**
@@ -303,7 +303,7 @@ export class Outbox {
     this.write(
       `UPDATE ${table} SET cooldown_until=MIN(cooldown_until,:now),lease_until=MIN(lease_until,:now),
       retry_after=MIN(retry_after,:now),next_attempt_at=MIN(next_attempt_at,:now)
-      WHERE cooldown_until>CASE WHEN cooldown_until=retry_after THEN :latest ELSE :soon END
+      WHERE retry_after>:latest OR cooldown_until>CASE WHEN cooldown_until=retry_after THEN :latest ELSE :soon END
       OR lease_until>:soon OR next_attempt_at>CASE WHEN state='retrying' OR next_attempt_at=retry_after THEN :latest ELSE :soon END`,
       { now: stamp, soon: stamp + WINDOW_MS, latest: stamp + MAX_DEFER_MS },
     );
@@ -359,7 +359,7 @@ export class Outbox {
   retire(row, stamp) {
     const { table, key, clears, time } = this.transport;
     this.writeDeadline(
-      `UPDATE ${table} SET ${clears},attempts=0,state='queued',next_attempt_at=MAX(?,cooldown_until),lease_id=NULL,lease_until=NULL,updated_at=?
+      `UPDATE ${table} SET ${clears},attempts=0,state='queued',next_attempt_at=MAX(?,cooldown_until,retry_after),lease_id=NULL,lease_until=NULL,updated_at=?
       WHERE ${key}=? AND event_id IS ? AND batch_seq IS ? AND (lease_id IS NULL OR lease_until<=?)`,
       stamp,
       time(stamp),

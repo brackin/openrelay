@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import {
   invitationHandoff,
   inviteCommand,
+  notificationFix,
   setupInstructions,
 } from '../../../web/settings/agent-handoff.js';
 import { connectionPath } from '../../../web/settings/agent-setup.js';
@@ -91,4 +92,54 @@ test('remote ChatGPT setup asks for context, event-driven checks and acknowledge
     'new_attention:true',
   ])
     assert.ok(instructions.includes(token), token);
+});
+
+test('Muse setup joins via CLI and includes the 5-second openrelay-wake.sh script when auto-wake is enabled', () => {
+  const origin = 'https://relay.example';
+  assert.equal(connectionPath('muse', new URL('http://127.0.0.1:3000')).path, 'cli');
+  const { prompt: autoPrompt } = invitationHandoff(
+    origin + '/#agent-invite=agp_muse',
+    { host: 'muse', id: 'agt_muse', autoWake: true },
+    origin,
+  );
+  assert.ok(
+    autoPrompt.includes(
+      "openrelay join --invite 'https://relay.example/#agent-invite=agp_muse' --manual",
+    ),
+  );
+  assert.doesNotMatch(autoPrompt, /OPENRELAY_SKILL_HOST=muse/);
+  assert.doesNotMatch(autoPrompt, /openrelay listen status/);
+  for (const token of [
+    'openrelay-wake.sh',
+    'SEED=1 OPENRELAY_PROFILE=agt_muse',
+    'every 5 seconds',
+    'openrelay inbox --attention-only --managed --compact',
+    'exit 10',
+  ])
+    assert.ok(autoPrompt.includes(token), token);
+
+  const { prompt: manualPrompt } = invitationHandoff(
+    origin + '/#agent-invite=agp_muse',
+    { host: 'muse', id: 'agt_muse', autoWake: false },
+    origin,
+  );
+  assert.doesNotMatch(manualPrompt, /openrelay-wake\.sh/);
+  assert.match(notificationFix(origin, 'agt_muse', 'muse'), /openrelay-wake\.sh/);
+});
+
+test('Grok Bot setup requires public HTTPS MCP and points to Grok Bot Routine webhook wake-ups', () => {
+  const origin = 'https://relay.example';
+  assert.equal(connectionPath('grokbot', new URL('http://127.0.0.1:3000')).path, 'blocked');
+  assert.match(
+    connectionPath('grokbot', new URL('http://127.0.0.1:3000')).help,
+    /Grok Bot needs a public HTTPS address/,
+  );
+  assert.equal(connectionPath('grokbot', new URL(origin)).path, 'mcp');
+  const instructions = setupInstructions(origin, 'remote', {
+    id: 'agt_grok',
+    host: 'grokbot',
+  });
+  assert.match(instructions, /get_context/);
+  assert.match(instructions, /Grok Bot Routine webhook/);
+  assert.doesNotMatch(instructions, /inbox\.ready/);
 });

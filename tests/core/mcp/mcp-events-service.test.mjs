@@ -1191,6 +1191,53 @@ test('blocked callback destinations become terminal without repeated attempts', 
   assert.equal(calls, 1);
 });
 
+for (const mode of ['expiry', 'disconnect', 'expiry during the POST']) {
+  test(
+    'MCP preserves Retry-After across ' + mode + ' even when the queue is replaced',
+    async (t) => {
+      const calls = [];
+      const f = await fixture(t, {
+        fetcher: async (url, options, standard) => {
+          if (JSON.parse(options.body).type === 'verification') return standard(url, options);
+          calls.push(url);
+          if (calls.length > 1) return new Response(null, { status: 202 });
+          if (mode === 'expiry during the POST') f.advance(61000);
+          return new Response(null, { status: 429, headers: { 'Retry-After': '90' } });
+        },
+      });
+      const { id } = await f.events.subscribe(
+        f.context(),
+        input(callback, secret, { ttlMs: 60000 }),
+      );
+      await f.send();
+      await f.events.runOnce();
+      const deadline = f.clock() + 90000;
+      assert.equal(f.row(id).retry_after, deadline);
+      if (mode === 'disconnect') await f.events.disconnect('a', id);
+      if (mode !== 'expiry during the POST') f.advance(61000);
+      const other = callback + '/other';
+      await f.events.subscribe(f.context(), input(other));
+      assert.equal(f.row(id), null, 'the expired callback and its payload must be gone');
+      await f.events.runOnce();
+      assert.deepEqual(calls, [callback, other]);
+      if (mode === 'disconnect') f.ack();
+      await f.events.subscribe(f.context(), input());
+      if (mode === 'disconnect') {
+        assert.equal(f.row(id).state, 'idle');
+        await f.events.unsubscribe(f.context(), unsubscribe(other));
+        await f.send();
+      }
+      assert.equal(f.row(id).next_attempt_at, deadline);
+      f.advance(deadline - f.clock() - 1);
+      await f.events.runOnce();
+      assert.deepEqual(calls, [callback, other]);
+      f.advance(1);
+      await f.events.runOnce();
+      assert.deepEqual(calls, [callback, other, callback]);
+    },
+  );
+}
+
 test('expired subscriptions release quota and their private queued state on the next subscription request', async (t) => {
   const f = await fixture(t);
   for (let i = 0; i < 8; i++)

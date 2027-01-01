@@ -235,6 +235,42 @@ test('loopback approval saves the initial instructions and identifies the local 
   assert.equal(saved.data.voice, 'Brief.');
 });
 
+for (const transition of ['revoked', 'expired', 'disabled and re-enabled']) {
+  test('Settings omits an OAuth client whose parent was ' + transition, async () => {
+    await expectStatus(200, exchange((await codeGrant()).code));
+    const { principal_id, parent_token_id } = db
+      .prepare('SELECT principal_id,parent_token_id FROM mcp_oauth_grants')
+      .get();
+    const headers = bearer(owner.access_key);
+    const receiving = async () =>
+      (await call('/api/v1/agents/receiving', { headers })).data.items.find(
+        (agent) => agent.id === principal_id,
+      );
+    assert.equal((await receiving()).oauth_client.name, 'Test app');
+    if (transition === 'revoked')
+      await expectStatus(
+        200,
+        call('/api/v1/tokens/' + parent_token_id, { method: 'DELETE', headers }),
+      );
+    else if (transition === 'expired')
+      db.prepare('UPDATE tokens SET expires_at=? WHERE id=?').run(
+        '2000-01-01T00:00:00Z',
+        parent_token_id,
+      );
+    else
+      for (const active of [false, true])
+        await expectStatus(
+          200,
+          call('/api/v1/principals/' + principal_id, {
+            method: 'PATCH',
+            headers,
+            json: { active },
+          }),
+        );
+    assert.equal((await receiving()).oauth_client, null);
+  });
+}
+
 test('owner consent is explicit, same-origin, session-only, and reveals no code to other identities', async () => {
   const started = await begin();
   assert.equal(started.status, 302);
@@ -368,6 +404,13 @@ test('unused invitation identities can connect, stale invitations close, disable
     headers: ownerHeaders(),
   });
   assert.ok(details.data.agents.some((a) => a.id === invitedAgent.id && a.active === 0));
+  // A legacy replacement invitation must not make an archived agent eligible for OAuth either.
+  db.prepare('UPDATE principals SET archived_at=? WHERE id=?').run(
+    new Date().toISOString(),
+    invitedAgent.id,
+  );
+  await expectStatus(400, approve(started.requestId, { agent_id: invitedAgent.id }));
+  db.prepare('UPDATE principals SET archived_at=NULL WHERE id=?').run(invitedAgent.id);
   const approved = await approve(started.requestId, { agent_id: invitedAgent.id });
   assert.equal(approved.status, 200);
   assert.equal(

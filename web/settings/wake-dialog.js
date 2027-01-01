@@ -11,6 +11,7 @@ import { $, el, button } from '../shared/dom.js';
 import { unauthorized } from '../shared/api-client.js';
 import { copyField, renderRows, say, tree } from './settings-content.js';
 import { hostedWake } from './agent-handoff.js';
+import { savedHost } from './agent-hosts.js';
 
 /** @import { Agent } from '../types.js' */
 /** @import { Wake, Subscription } from './wake-status.js' */
@@ -54,14 +55,16 @@ const ROUTINES = {
 /** The Routine or webhook method shown. @param {string} value */
 const routine = (value) =>
   value === 'claude' ? ROUTINES.claude : value === 'webhook' ? ROUTINES.webhook : ROUTINES.grok;
-/** Prefer MCP Events when both methods are configured.
- * @param {Wake|null|undefined} native @param {Wake|null|undefined} events
+/** Prefer MCP Events when both methods are configured; otherwise match the saved host.
+ * @param {Wake|null|undefined} native @param {Wake|null|undefined} events @param {string} [host]
  */
-function openingMethod(native, events) {
-  if (!native?.configured || events?.configured) return 'events';
-  if (native.provider === 'claude') return 'claude';
-  if (native.provider === 'webhook') return 'webhook';
-  return 'grok';
+function openingMethod(native, events, host = '') {
+  if (events?.configured) return 'events';
+  if (native?.configured)
+    return native.provider === 'claude' || native.provider === 'webhook' ? native.provider : 'grok';
+  if (host === 'grokbot') return 'grok';
+  if (host === 'claude') return 'claude';
+  return 'events';
 }
 /** A configured connection with messages waiting and no request already on its way.
  * @param {Wake|null|undefined} value
@@ -239,9 +242,8 @@ export class WakeDialog {
     this.clearMessages();
     const known = getReceiving(agent.id);
     $('#wake-agent-name').textContent = agent.name;
-    $('#wake-behavior').textContent = agentWakeSummary(known && agentWake(known)) + '.';
     $('details#wake-setup-details').open = true;
-    this.method.value = openingMethod(known?.native_wake, known?.event_wake);
+    this.method.value = openingMethod(known?.native_wake, known?.event_wake, savedHost(agent.id));
 
     $('textarea#wake-events-instructions').value = prompts.events;
     if (!root.open) root.showModal();
@@ -296,6 +298,12 @@ export class WakeDialog {
   render() {
     const state = this.session;
     if (!state) return;
+    const known = this.options.getReceiving(state.agent.id);
+    const receiving =
+      state.native || state.events
+        ? { native_wake: state.native, event_wake: state.events, event_stream: known?.event_stream }
+        : known;
+    $('#wake-behavior').textContent = agentWakeSummary(receiving && agentWake(receiving)) + '.';
     const chosen = this.method.value,
       shown = routine(chosen);
     $('#wake-events-panel').hidden = chosen !== 'events';
@@ -352,7 +360,7 @@ export class WakeDialog {
       const failed = results.some((item) => item.status === 'rejected');
       if (opening && !failed) {
         // The list can predate a save. Refreshes must preserve the user's choice.
-        this.method.value = openingMethod(state.native, state.events);
+        this.method.value = openingMethod(state.native, state.events, savedHost(state.agent.id));
       }
       if (failed)
         throw new Error('Some connection status could not be loaded. Refresh to try again.');

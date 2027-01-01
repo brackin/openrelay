@@ -72,14 +72,18 @@ export const recordContextRead = (env: Env, principal: string) =>
 
 /** Latest active OAuth client per agent, so Settings can flag local vs hosted MCP mismatches. */
 function activeOAuthClients(env: Env) {
+  const now = new Date().toISOString();
   const rows = many(
     env.DB,
     shape({ principal_id: text, name: text, redirect_uris: text }),
     `SELECT g.principal_id, c.name, c.redirect_uris
     FROM mcp_oauth_grants g JOIN mcp_oauth_clients c ON c.id = g.client_id
+    JOIN tokens parent ON parent.id = g.parent_token_id AND parent.principal_id = g.principal_id
     WHERE g.revoked_at IS NULL AND g.expires_at > ?
+    AND parent.revoked_at IS NULL AND (parent.expires_at IS NULL OR parent.expires_at > ?)
     ORDER BY g.created_at DESC`,
-    new Date().toISOString(),
+    now,
+    now,
   );
   const clients = new Map<string, z.infer<typeof OAuthClientStatus>>();
   for (const row of rows) {

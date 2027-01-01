@@ -7,10 +7,13 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, stat, symlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { join, resolve, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
+import { systemdEnv } from '../../../scripts/listener/units.mjs';
+import { hermesWorkspace } from '../../../scripts/listener/recipes.mjs';
 
 const cli = resolve('cli/openrelay.mjs');
 const preload =
@@ -38,16 +41,37 @@ syncBuiltinESMExports();
 // Records "args" per call; FIXTURE_SYSTEMCTL maps a verb to { code, out } (default: success,
 // "active" for is-active and "enabled" for is-enabled).
 const stub = `#!${process.execPath}
-const { appendFileSync, readFileSync } = require('node:fs');
+const { appendFileSync, readFileSync, existsSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.FIXTURE_SYSTEMCTL_LOG, args.join(' ') + '\\n');
 const verb = args.find((a) => a !== '--user');
 let rules = {};
 try { rules = JSON.parse(readFileSync(process.env.FIXTURE_SYSTEMCTL, 'utf8')); } catch {}
 const rule = rules[verb] || {};
-const out = rule.out ?? (verb === 'is-active' ? 'active' : verb === 'is-enabled' ? 'enabled' : '');
+const unlocked = rule.until_linger && process.env.FIXTURE_LINGER_FLAG && existsSync(process.env.FIXTURE_LINGER_FLAG);
+const code = unlocked ? 0 : (rule.code ?? 0);
+const out = unlocked ? '' : (rule.out ?? (verb === 'is-active' ? 'active' : verb === 'is-enabled' ? 'enabled' : ''));
 if (out) process.stdout.write(out + '\\n');
-process.exit(rule.code ?? 0);
+process.exit(code);
+`;
+const loginctlStub = `#!${process.execPath}
+const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+appendFileSync(process.env.FIXTURE_LOGINCTL_LOG, args.join(' ') + '\\n');
+const verb = args[0];
+let rules = {};
+try { rules = JSON.parse(readFileSync(process.env.FIXTURE_LOGINCTL, 'utf8')); } catch {}
+const rule = rules[verb] || {};
+const code = rule.code ?? 0;
+if (verb === 'enable-linger' && code === 0 && process.env.FIXTURE_LINGER_FLAG)
+  writeFileSync(process.env.FIXTURE_LINGER_FLAG, 'yes\\n');
+if (verb === 'show-user') {
+  const out = rule.out ?? 'yes';
+  if (out && code === 0) process.stdout.write(out + '\\n');
+} else if (rule.out) {
+  process.stdout.write(rule.out + '\\n');
+}
+process.exit(code);
 `;
 
 async function fixture(t) {
@@ -80,13 +104,17 @@ async function fixture(t) {
   );
   await mkdir(bin);
   await writeFile(join(bin, 'systemctl'), stub, { mode: 0o700 });
+  await writeFile(join(bin, 'loginctl'), loginctlStub, { mode: 0o700 });
   const recipe = join(root, 'runner.json');
   await writeFile(
     recipe,
     JSON.stringify({ argv: [process.execPath, join(root, 'runner.mjs')], cwd: root }),
   );
   const log = join(root, 'systemctl.log'),
-    rules = join(root, 'systemctl.json');
+    rules = join(root, 'systemctl.json'),
+    loginctlLog = join(root, 'loginctl.log'),
+    loginctlRules = join(root, 'loginctl.json'),
+    lingerFlag = join(root, 'linger.enabled');
   const env = {
     HOME: root,
     PATH: bin + ':' + dirname(process.execPath) + ':/usr/bin:/bin',
@@ -99,6 +127,9 @@ async function fixture(t) {
     OPENCLAW_STATE_DIR: '/openclaw state',
     FIXTURE_SYSTEMCTL_LOG: log,
     FIXTURE_SYSTEMCTL: rules,
+    FIXTURE_LOGINCTL_LOG: loginctlLog,
+    FIXTURE_LOGINCTL: loginctlRules,
+    FIXTURE_LINGER_FLAG: lingerFlag,
     FIXTURE_SYSTEM_UNITS: systemUnits,
   };
   /** Runs the CLI and returns its parsed output, or its error text. */
@@ -118,16 +149,40 @@ async function fixture(t) {
       );
     });
   // Returns the systemctl calls since the previous read.
-  let seen = 0;
+  let seen = 0,
+    seenLogin = 0;
   const calls = async () => {
     const lines = existsSync(log) ? (await readFile(log, 'utf8')).split('\n').slice(0, -1) : [];
     const recent = lines.slice(seen);
     seen = lines.length;
     return recent;
   };
+  const loginctlCalls = async () => {
+    const lines = existsSync(loginctlLog)
+      ? (await readFile(loginctlLog, 'utf8')).split('\n').slice(0, -1)
+      : [];
+    const recent = lines.slice(seenLogin);
+    seenLogin = lines.length;
+    return recent;
+  };
   const systemctl = (value) => writeFile(rules, JSON.stringify(value));
+  const loginctl = (value) => writeFile(loginctlRules, JSON.stringify(value));
   const unit = 'openrelay-' + createHash('sha256').update(profile).digest('hex').slice(0, 16);
-  return { root, profile, state, recipe, env, run, calls, systemctl, unit, userUnits, systemUnits };
+  return {
+    root,
+    profile,
+    state,
+    recipe,
+    env,
+    run,
+    calls,
+    loginctlCalls,
+    systemctl,
+    loginctl,
+    unit,
+    userUnits,
+    systemUnits,
+  };
 }
 
 // The exact unit files an install writes for this fixture.
@@ -368,16 +423,20 @@ test('systemd failures stop install and remove at the failing step with the docu
     'systemd ' + verb + ' failed. Use your host scheduler if no systemd session is available.';
 
   await f.systemctl({ 'show-environment': { code: 1 } });
+  await f.loginctl({ 'enable-linger': { code: 1 } });
   assert.deepEqual(await install(), {
     code: 1,
     error: 'No usable systemd manager. Use --manager process or your runtime native scheduler.',
   });
   assert.deepEqual(await f.calls(), ['--user show-environment']);
+  assert.deepEqual(await f.loginctlCalls(), ['enable-linger ' + userInfo().username]);
   assert.deepEqual(await install('--system'), {
     code: 1,
     error: 'No usable systemd manager. Use --manager process or your runtime native scheduler.',
   });
   assert.deepEqual(await f.calls(), ['show-environment']);
+  assert.deepEqual(await f.loginctlCalls(), []);
+  await f.loginctl({});
   assert.equal(existsSync(join(f.state, 'listener.json')), false);
 
   // A HOME other than the account's own cannot host user units; no systemctl call is made.
@@ -487,3 +546,197 @@ test(
     assert.deepEqual(await recipe(), first);
   },
 );
+
+test('invalid install settings, recipes and identities cannot enable user lingering', async (t) => {
+  const f = await fixture(t);
+  await f.loginctl({ 'show-user': { out: 'no' } });
+  const install = (...args) =>
+    f.run(['listen', 'install', '--runner-file', f.recipe, '--manager', 'systemd', ...args]);
+  assert.match((await install('--every', '1s')).error, /interval from 30s to 24h/);
+  const recipe = JSON.parse(await readFile(f.recipe, 'utf8'));
+  await writeFile(f.recipe, JSON.stringify({ ...recipe, timeout_seconds: 1 }));
+  assert.match((await install()).error, /timeout_seconds/);
+  await writeFile(f.recipe, JSON.stringify(recipe));
+  const profile = JSON.parse(await readFile(f.profile, 'utf8'));
+  await writeFile(f.profile, JSON.stringify({ ...profile, principal_id: 'agt_other' }));
+  assert.match((await install()).error, /does not match/);
+  assert.equal(existsSync(join(f.state, 'listener.json')), false);
+  assert.deepEqual(await f.loginctlCalls(), []);
+
+  await writeFile(f.profile, JSON.stringify(profile));
+  assert.equal((await install('--system')).code, 0);
+  assert.match((await install()).error, /between user and system units/);
+  assert.deepEqual(await f.loginctlCalls(), []);
+});
+
+test('Linux install enables user lingering by default and warns if refused', async (t) => {
+  const f = await fixture(t);
+  const username = userInfo().username;
+  // Headless user without a session bus yet: enable-linger starts user@uid.service so auto picks systemd.
+  await f.systemctl({ 'show-environment': { code: 1, until_linger: true } });
+  const headless = await f.run([
+    'listen',
+    'install',
+    '--runner-file',
+    f.recipe,
+    '--manager',
+    'auto',
+  ]);
+  assert.equal(headless.code, 0, headless.error);
+  assert.equal(headless.json.task_id, f.unit + '.timer');
+  assert.deepEqual(await f.loginctlCalls(), ['enable-linger ' + username]);
+  assert.equal((await f.run(['listen', 'remove'])).code, 0);
+
+  // Active SSH session with Linger=no: enable-linger is called automatically without warning.
+  await f.systemctl({});
+  await f.loginctl({ 'show-user': { out: 'no' } });
+  const ssh = await f.run(['listen', 'install', '--runner-file', f.recipe, '--manager', 'auto']);
+  assert.equal(ssh.code, 0, ssh.error);
+  assert.equal(ssh.json.next, 'Use listen status to inspect actual checks and model failures.');
+  assert.deepEqual(await f.loginctlCalls(), [
+    `show-user ${username} -p Linger --value`,
+    'enable-linger ' + username,
+  ]);
+  assert.equal((await f.run(['listen', 'remove'])).code, 0);
+
+  // Linger=no and enable-linger refused: units still install, with actionable reboot guidance.
+  await f.loginctl({ 'show-user': { out: 'no' }, 'enable-linger': { code: 1 } });
+  const refused = await f.run([
+    'listen',
+    'install',
+    '--runner-file',
+    f.recipe,
+    '--manager',
+    'auto',
+  ]);
+  assert.equal(refused.code, 0, refused.error);
+  assert.match(refused.json.next, new RegExp(`sudo loginctl enable-linger ${username}`));
+  assert.equal((await f.run(['listen', 'remove'])).code, 0);
+});
+
+test('systemdEnv discovers user sockets under sudo and non-PAM shells on Linux', async (t) => {
+  if (typeof process.getuid !== 'function') return;
+  const uid = process.getuid();
+  const root = await mkdtemp(join(tmpdir(), 'apc-xdg-'));
+  const runtimeDir = join(root, String(uid));
+  const bus = join(runtimeDir, 'bus');
+  await mkdir(runtimeDir, { mode: 0o700 });
+  const sockets = [];
+  async function listen(path) {
+    const socket = createNetServer();
+    await new Promise((ok, fail) => {
+      socket.once('error', fail);
+      socket.listen(path, ok);
+    });
+    sockets.push(socket);
+  }
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', {
+    value: 'linux',
+    configurable: true,
+    enumerable: true,
+  });
+  t.after(async () => {
+    if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+    for (const socket of sockets) await new Promise((r) => socket.close(r));
+    await rm(root, { recursive: true, force: true });
+  });
+  const own = { HOME: userInfo().homedir };
+  assert.equal(systemdEnv(false, own, root), own);
+  // A minimal server can start the user manager without a session D-Bus daemon.
+  await mkdir(join(runtimeDir, 'systemd'), { mode: 0o700 });
+  const manager = join(runtimeDir, 'systemd', 'private');
+  await writeFile(manager, '');
+  assert.equal(systemdEnv(false, own, root), own);
+  await rm(manager);
+  await listen(manager);
+  assert.deepEqual(systemdEnv(false, own, root), { ...own, XDG_RUNTIME_DIR: runtimeDir });
+  assert.equal(systemdEnv(true, own, root).XDG_RUNTIME_DIR, undefined);
+  assert.equal(systemdEnv(false, { HOME: root }, root).XDG_RUNTIME_DIR, undefined);
+  await listen(bus);
+  const resolved = systemdEnv(false, own, root);
+  assert.equal(resolved.XDG_RUNTIME_DIR, runtimeDir);
+  assert.equal(resolved.DBUS_SESSION_BUS_ADDRESS, 'unix:path=' + bus);
+  // Explicit XDG_RUNTIME_DIR, system units and foreign HOME stay untouched.
+  assert.equal(
+    systemdEnv(false, { ...own, XDG_RUNTIME_DIR: '/custom' }, root).XDG_RUNTIME_DIR,
+    '/custom',
+  );
+  assert.equal(systemdEnv(true, own, root).XDG_RUNTIME_DIR, undefined);
+  assert.equal(systemdEnv(false, { HOME: root }, root).XDG_RUNTIME_DIR, undefined);
+});
+
+test('Hermes setup defaults to terminal.cwd from HERMES_HOME/config.yaml unless --workspace overrides it', async (t) => {
+  const f = await fixture(t);
+  const hermesHome = join(f.root, '.hermes');
+  const workspace = join(f.root, 'hermes-workspace');
+  const tildeWorkspace = join(f.root, 'tilde-workspace');
+  await mkdir(hermesHome, { recursive: true });
+  await mkdir(workspace, { recursive: true });
+  await mkdir(tildeWorkspace, { recursive: true });
+  await writeFile(
+    join(hermesHome, 'config.yaml'),
+    `model:\n  provider: vertex\nterminal:\n  backend: local\n  cwd: '${workspace}' # configured workspace\n  timeout: 120\n`,
+  );
+  assert.equal(await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }), workspace);
+  // Quoted ~/ path expands against HOME; '.' or missing paths fall back to null.
+  await writeFile(join(hermesHome, 'config.yaml'), 'terminal:\n  cwd: "~/tilde-workspace"\n');
+  assert.equal(await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }), tildeWorkspace);
+  for (const settings of [
+    '"terminal":\n  "cwd": "~/tilde-workspace"',
+    "'terminal': # terminal settings\n  'cwd': '~/tilde-workspace'",
+    'terminal: {cwd: "~/tilde-workspace"}',
+    'terminal: {nested: {cwd: "~/hermes-workspace"}, "cwd": "~/tilde-workspace", timeout: 1}',
+    'terminal: {\n  backend: local, # comment\n  cwd: "~/tilde-workspace"\n}',
+    '{"terminal":{"cwd":"~/tilde-workspace"}}',
+    '---\n  terminal: # local\n    {cwd: "~/tilde-workspace"}',
+    'defaults:\n  terminal: {cwd: "~/hermes-workspace"}\nterminal: {cwd: "~/tilde-workspace"}',
+    '  { "other": 1,\n    "terminal": { "cwd": "~/tilde-workspace" } }',
+  ]) {
+    await writeFile(join(hermesHome, 'config.yaml'), settings);
+    assert.equal(
+      await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }),
+      tildeWorkspace,
+      settings,
+    );
+  }
+  const special = "task #1, {user's files}";
+  await mkdir(join(f.root, special));
+  await writeFile(
+    join(hermesHome, 'config.yaml'),
+    `terminal: {backend: local, cwd: '~/task #1, {user''s files}'} # end`,
+  );
+  assert.equal(
+    await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }),
+    join(f.root, special),
+  );
+  await writeFile(
+    join(hermesHome, 'config.yaml'),
+    'terminal: {nested: [ {cwd: "~/hermes-workspace"} ]}\n',
+  );
+  assert.equal(await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }), null);
+  await writeFile(join(hermesHome, 'config.yaml'), 'terminal:\n  cwd: .\n');
+  assert.equal(await hermesWorkspace({ HOME: f.root, HERMES_HOME: hermesHome }), null);
+  await writeFile(
+    join(hermesHome, 'config.yaml'),
+    `terminal:\n  backend: local\n  cwd: ${workspace}\n`,
+  );
+  const env = {
+    HERMES_HOME: hermesHome,
+    OPENRELAY_HERMES_CLI: process.execPath,
+    OPENRELAY_SKILL_DIRECTORY: join(f.root, 'skill'),
+  };
+  const installed = await f.run(
+    ['listen', 'install', '--runtime', 'hermes', '--manager', 'systemd'],
+    env,
+  );
+  assert.equal(installed.code, 0, installed.error);
+  const recipe = JSON.parse(await readFile(join(f.state, 'runner.json'), 'utf8'));
+  assert.equal(recipe.cwd, workspace);
+  const explicit = await f.run(
+    ['listen', 'install', '--runtime', 'hermes', '--workspace', f.root, '--manager', 'systemd'],
+    env,
+  );
+  assert.equal(explicit.code, 0, explicit.error);
+  assert.equal(JSON.parse(await readFile(join(f.state, 'runner.json'), 'utf8')).cwd, f.root);
+});

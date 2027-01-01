@@ -60,8 +60,8 @@ async function workspace(t, options) {
   return { api, automatic, open, owner };
 }
 
-async function invite(page, name, automatic) {
-  await page.click('[data-host="codex"]');
+async function invite(page, name, automatic, host = 'codex') {
+  await page.click('[data-host="' + host + '"]');
   await page.fill('#agent-name', name);
   assert.match(await page.innerText('#auto-wake-option'), /provider/i);
   await page.setChecked('#agent-auto-wake', automatic);
@@ -70,7 +70,7 @@ async function invite(page, name, automatic) {
   await waitForAppIdle(page);
   const code = new URLSearchParams(new URL(link, page.url()).hash.slice(1)).get('agent-invite');
   const prompt = await page.inputValue('#invitation-packet');
-  assert.ok(prompt.includes(automatic ? 'codex --no-post' : '--manual'));
+  assert.ok(prompt.includes(automatic && host === 'codex' ? 'codex --no-post' : '--manual'));
   return code;
 }
 
@@ -166,6 +166,23 @@ test('each agent keeps its notification choice after closing setup and replying 
   assert.equal(await next.isVisible('#agent-test-panel.needs-attention'), false);
   assert.equal(await next.isVisible('#test-repair'), false);
   assert.equal(await next.innerText('#test-open.primary'), 'Open chat with Piper');
+});
+
+test('a Muse timer stays unverified after a reply unless a receiver connects', async (t) => {
+  const { api, automatic, open } = await workspace(t);
+  const page = await open('connect-agent');
+  const agent = await join(api, await invite(page, 'Desk', true, 'muse'));
+  await refresh(page);
+  await page.locator('#setup-test').waitFor();
+  assert.match(await page.innerText('#setup-mode'), /can’t verify.*Muse/);
+  assert.equal(await page.isVisible('#setup-repair'), false);
+  await answerTest(page, api, agent.token);
+  assert.match(await page.innerText('#test-status'), /can’t verify.*Muse/);
+  assert.equal(await page.isVisible('#test-repair'), false);
+  assert.equal(await page.isVisible('#agent-test-panel.needs-attention'), false);
+  automatic.add(agent.id);
+  await refresh(page);
+  assert.match(await page.innerText('#test-status'), /Notified automatically/);
 });
 
 test('declining automatic checks keeps the copied MCP instructions manual', async (t) => {

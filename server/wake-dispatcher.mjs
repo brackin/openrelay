@@ -3,6 +3,7 @@
 // outbox engine. Validates targets with wake-target.mjs and sends only through outbox.mjs and
 // webhook-fetch.mjs.
 import { createHmac, randomUUID } from 'node:crypto';
+import { queueNative, recoverNativeDeadlines, rememberNativeDeadline } from './wake-queues.mjs';
 import { ignoreInternalWrites, tx } from './sqlite.mjs';
 import { failLeasedBatch } from './wake-settlement.mjs';
 import { WAKE_PROVIDERS, validateNativeWakeTarget } from './wake-target.mjs';
@@ -29,7 +30,6 @@ const LIMITS = {
 const limits = (provider = 'grokbot') => LIMITS[provider];
 /** @param {number | string} value */
 const iso = (value) => new Date(value).toISOString();
-
 // Both providers take Bearer authentication and accept a wake only with HTTP 200.
 /** @type {import('./outbox.mjs').Transport} */
 const transport = {
@@ -77,6 +77,7 @@ export class NativeWakeDispatcher extends Outbox {
   /** @param {import('node:sqlite').DatabaseSync} database @param {import('./outbox.mjs').Options} [options] */
   constructor(database, { pollIntervalMs = 2000, ...options } = {}) {
     super(database, transport, { pollIntervalMs, ...options });
+    recoverNativeDeadlines(database, this.clock());
   }
   // Disabling an agent clears its lease without passing through configure().
   // Maintenance already skips unchanged databases. Only look up active requests.
@@ -180,32 +181,13 @@ export class NativeWakeDispatcher extends Outbox {
         .get(principal);
       approve?.(String(prior?.revision ?? '0'));
       if (sameTarget(target, prior)) return false;
-      // Changing only the signing key does not reset a provider's wait.
-      const sameUrl = Number(target?.url === prior?.url);
       if (target)
         this.db
           .prepare(`INSERT INTO native_wake_targets(principal_id,provider,url,token,revision,updated_at) VALUES (?,?,?,?,?,?)
         ON CONFLICT(principal_id) DO UPDATE SET provider=excluded.provider,url=excluded.url,token=excluded.token,revision=excluded.revision,updated_at=excluded.updated_at`)
           .run(principal, target.provider, target.url, target.token, randomUUID(), iso(stamp));
       else this.db.prepare('DELETE FROM native_wake_targets WHERE principal_id=?').run(principal);
-      this.db
-        .prepare(`INSERT INTO native_wake_queue(principal_id,target_seq,state,next_attempt_at,updated_at)
-        SELECT ?,COALESCE(MAX(message_seq),0),?,?,? FROM deliveries WHERE recipient_id=? AND acked_at IS NULL AND wake_requested=1
-        ON CONFLICT(principal_id) DO UPDATE SET target_seq=excluded.target_seq,
-          state=excluded.state,next_attempt_at=excluded.next_attempt_at,attempts=0,batch_seq=NULL,event_id=NULL,event_body=NULL,
-          accepted_seq=0,last_accepted_at=NULL,
-          cooldown_until=CASE WHEN ? THEN MAX(cooldown_until,retry_after) ELSE cooldown_until END,
-          retry_after=CASE WHEN ? THEN retry_after ELSE 0 END,
-          lease_id=NULL,lease_until=NULL,last_http_status=NULL,updated_at=excluded.updated_at`)
-        .run(
-          principal,
-          target ? 'queued' : 'waiting_for_connection',
-          target ? stamp : null,
-          iso(stamp),
-          principal,
-          sameUrl,
-          sameUrl,
-        );
+      queueNative(this.db, { principal, url: target?.url, stamp });
       return true;
     });
     if (changed) {
@@ -236,7 +218,7 @@ export class NativeWakeDispatcher extends Outbox {
         AND EXISTS(SELECT 1 FROM native_wake_targets WHERE principal_id=?)
       ORDER BY d.message_seq DESC LIMIT 1
       ON CONFLICT(principal_id) DO UPDATE SET target_seq=excluded.target_seq,batch_seq=excluded.batch_seq,
-        event_id=excluded.event_id,event_body=NULL,state='queued',next_attempt_at=MAX(excluded.next_attempt_at,native_wake_queue.cooldown_until),
+        event_id=excluded.event_id,event_body=NULL,state='queued',next_attempt_at=MAX(excluded.next_attempt_at,native_wake_queue.cooldown_until,native_wake_queue.retry_after),
         accepted_seq=0,attempts=0,lease_id=NULL,lease_until=NULL,last_http_status=NULL,updated_at=excluded.updated_at
       WHERE native_wake_queue.state NOT IN ('queued','sending','retrying','rate_limited')
         AND (native_wake_queue.lease_id IS NULL OR native_wake_queue.lease_until<=?)
@@ -308,6 +290,15 @@ export class NativeWakeDispatcher extends Outbox {
     if (!current) return;
     if (target.provider === 'claude' && attempt.status === null) {
       failLeasedBatch(this, current, { claim, attempt, stamp: this.clock() });
+    } else if (attempt.retryAfter > this.clock()) {
+      tx(this.db, () => {
+        rememberNativeDeadline(this.db, {
+          principal,
+          url: target.url,
+          retryAfter: attempt.retryAfter,
+        });
+        this.settle(current, claim, attempt);
+      });
     } else this.settle(current, claim, attempt);
   }
   /**
@@ -428,8 +419,9 @@ export class NativeWakeDispatcher extends Outbox {
       this.fail(record, record.batch_seq, stamp);
       return null;
     }
-    if (record.cooldown_until > stamp) {
-      this.defer(record, { state: null, until: record.cooldown_until }, stamp);
+    const until = Math.max(record.cooldown_until, record.retry_after);
+    if (until > stamp) {
+      this.defer(record, { state: null, until }, stamp);
       return null;
     }
     return window;

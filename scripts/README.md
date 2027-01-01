@@ -60,7 +60,7 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/context.mjs` | Builds one context per listener command. Owns mailbox probes, profile locks and subprocess limits. Decode output only after collecting its bounded bytes. |
 | `listener/drains.mjs` | How a check drains pending mail by delivery mode (native runtime or independent model turn) and verifies message ACKs by conversation or in bounded batches. |
 | `listener/event-stream.mjs` | Optional outbound SSE wake client (`GET /api/v1/receiver/events`) for `listen watch`. Reconnects honor `Retry-After` while scheduled checks continue. |
-| `listener/install.mjs` | `listen install`: every check first (manager, recipe, interval, existing listener, identity), then the recipe, PATH launcher, settings and the supervisor or systemd units. |
+| `listener/install.mjs` | Validates the manager, recipe, interval, existing listener and identity before enabling Linux user lingering. Installs the recipe, PATH launcher, settings and supervisor or systemd units. |
 | `listener/native-acp.mjs` | Connects to Hermes, OpenCode or a local OpenClaw Gateway over ACP, binds conversations and assembles the final reply. |
 | `listener/native-codex.mjs` | Opens or resumes the bound Codex thread, checks for an exact prior turn and verifies the workspace skill before new work. |
 | `listener/native-host-cli.mjs` | Runs legacy one-shot commands when ACP is unavailable and preserves existing local OpenClaw sessions. |
@@ -71,9 +71,10 @@ Paths are relative to `scripts/` except those starting with `cli/`.
 | `listener/native-session.mjs` | Builds the per-conversation binding path and prompt and records the checkpoint before sending a turn. |
 | `listener/native-watch.mjs` | Saves each pickup attempt in `next.json` and the active fence in `lease.json`, recovers after a restart, and records timing for up to two concurrent chats. |
 | `listener/process.mjs` | Local supervisor and private control sockets. The watch starts immediately. Periodic checks wait one interval before the first run and after each exit. |
+| `listener/hermes.mjs` | Reads the existing directory at `terminal.cwd` from `$HERMES_HOME/config.yaml` when `--workspace` is omitted. Accepts block and inline mappings with plain or quoted keys. |
 | `listener/recipes.mjs` | Validates native and custom runners and prepares the private per-agent root for `--isolated-workspace`. Only generic diagnostics survive validation. |
 | `listener/status.mjs` | `listen status`, the process listener's `start`, `stop` and `restart`, `listen remove`, and the restart of a running listener after `update`. |
-| `listener/units.mjs` | The systemd host scheduler: unit files, `systemctl` calls to start, stop and delete them, and the timer state status reports. |
+| `listener/units.mjs` | The systemd host scheduler handles unit files, user bus and private socket discovery, `loginctl` linger checks, and `systemctl` operations. |
 | `listener/watch.mjs` | `listen foreground` (the supervisor in the foreground) and `listen watch`, which waits for native deliveries via `POST /api/v1/receiver/next` or uses SSE hints and scheduled checks. |
 
 ### Shared client code

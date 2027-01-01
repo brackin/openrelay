@@ -214,7 +214,7 @@ export class AgentTest {
   replyStatus(wake) {
     const { target, panel, open } = this;
     if (!target) return;
-    const repair = showRepair('test', target, wake);
+    const { repair, schedule } = showRepair('test', target, wake);
     panel.classList.toggle('needs-attention', repair);
     panel.classList.toggle('uncertain', wake === 'unknown');
     open.className = repair ? 'text-button' : 'button primary small';
@@ -229,7 +229,7 @@ export class AgentTest {
       attention: 'Automatic notifications need attention. New messages may be missed.',
       unknown: 'Can’t check automatic notifications right now.',
     };
-    status(this.inSetup ? target.name + ' replied' : 'Reply received', help[wake]);
+    status(this.inSetup ? target.name + ' replied' : 'Reply received', schedule || help[wake]);
   }
   /** @param {boolean} value */
   answered(value) {

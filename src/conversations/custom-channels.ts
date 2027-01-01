@@ -16,8 +16,8 @@ import {
 import { fail, hash, id, sameRequest } from '../security';
 import { openThread } from '../store';
 import { Thread } from '../api-schemas';
-import { columns, isTask } from '../tasks/task-records';
-import { recordOperation } from '../tasks/task-writes';
+import { columns, isAvailable, isTask } from '../tasks/task-records';
+import { recordOperation, withdrawNotices } from '../tasks/task-writes';
 import type { Env, Principal } from '../types';
 
 export const channelSummary = Thread.pick({ id: true, title: true, kind: true });
@@ -174,7 +174,10 @@ function detachTasks({ env, p }: SignedIn, thread: string) {
       task.id,
     );
     const op = { id: id('top'), key: id('detach'), digest: hash(thread) };
-    recordOperation({ env, principal: p, task, op }, true, 'channel_deleted');
+    const written = { env, principal: p, task, op };
+    recordOperation(written, true, 'channel_deleted');
+    // Closed topics can publish an offer in DMs outside the deleted history.
+    if (isAvailable(old)) withdrawNotices(written, 'available');
   }
 }
 

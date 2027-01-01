@@ -47,6 +47,12 @@ export function hostedMcpSteps(host) {
       'Paste the address below and approve access in this browser.',
       'After approval, paste the setup prompt and configure a Claude Routine under Automatic notifications.',
     ];
+  if (host === 'grokbot')
+    return [
+      'In Grok Bot, add a custom remote MCP server with the address below.',
+      'Approve access in this browser — you can set Role & Voice when creating the agent.',
+      'After approval, open Automatic notifications → Grok Bot Routine, create a “When a webhook fires” Routine with the copied instructions, and paste its webhook URL and sender key.',
+    ];
   return [];
 }
 
@@ -144,8 +150,8 @@ function showNotifications(agent, setup) {
   const current = setup.connected ? agent : undefined;
   const status = observedStatus(agent, setup);
   const wake = status.wake?.state ?? 'unknown';
-  const repair = setupActions(current, wake, setup);
-  setText($('#setup-mode'), notificationStatus(status, setup.starting, repair));
+  const { repair, schedule } = setupActions(current, wake, setup);
+  setText($('#setup-mode'), schedule || notificationStatus(status, setup.starting, repair));
   $('#setup-mode').classList.toggle('needs-attention', repair);
   $('#setup-mode').classList.toggle('automatic', wake === 'connected');
   $('#setup-mode').classList.toggle(

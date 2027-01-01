@@ -65,12 +65,12 @@ test('the Team prompt survives a solo post, dismisses locally, and the empty DM 
     await page.locator('#popular-hosts button').first().getAttribute('data-host'),
     'codex',
   );
-  for (const host of ['chatgpt', 'claude'])
+  for (const host of ['chatgpt', 'claude', 'grokbot'])
     assert.match(await page.innerText(`[data-host="${host}"]`), /Needs public HTTPS/);
   await page.click('[data-host="chatgpt"]');
   assert.equal(await page.isVisible('#mcp-url'), false);
   await page.setViewportSize({ width: 360, height: 760 });
-  for (const host of ['chatgpt', 'claude']) {
+  for (const host of ['chatgpt', 'claude', 'grokbot']) {
     await page.selectOption('#setup-host', host);
     assert.equal(await page.isVisible('#mcp-url'), false);
     assert.equal(await page.isVisible('#new-agent-form'), false);

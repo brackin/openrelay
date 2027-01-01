@@ -1,13 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
-import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { conversationFixture, mcpCall } from '../../helpers/conversation-api.mjs';
 
 async function group(f) {
   const result = await f.call('/threads', { body: { title: 'Research', members: [f.b.id] } });
   assert.equal(result.status, 201);
   return result.data.thread.id;
 }
+
+test('HTTP and MCP recover a committed group after a member is disabled, without admitting new writes', async (t) => {
+  const f = await conversationFixture(t);
+  const key = crypto.randomUUID();
+  const args = { title: 'Plans', members: [f.b.id] };
+  const create = (requestKey, title = args.title) =>
+    f.call('/threads', {
+      body: { ...args, kind: 'group', title },
+      headers: { 'Idempotency-Key': requestKey },
+    });
+  const created = await create(key);
+  assert.equal(created.status, 201);
+  const id = created.data.thread.id;
+  await f.expectCall(200, '/principals/' + f.b.id, {
+    key: f.owner.key,
+    method: 'PATCH',
+    body: { active: false },
+  });
+  assert.equal((await create(key)).data.thread.id, id);
+  const replay = await mcpCall(f, f.a.key, 'create_thread', { ...args, idempotency_key: key });
+  assert.equal(replay.structuredContent.thread.id, id);
+  assert.equal((await create(key, 'Other')).status, 409);
+  assert.equal((await create(crypto.randomUUID())).data.error.code, 'invalid_recipient');
+  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM threads WHERE title='Plans'").get().n, 1);
+});
 
 test('human observation does not permit adding members or renaming a conversation', async (t) => {
   const f = await conversationFixture(t),

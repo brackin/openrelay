@@ -10,7 +10,9 @@ function queuedKeys(keys) {
   return {
     due,
     polls: () => polls,
-    prepare() {
+    prepare(sql) {
+      // This fixture has no saved native callbacks to recover on startup.
+      if (sql.includes('FROM native_wake_targets')) return { all: () => [] };
       return {
         get: () => undefined,
         run: () => ({ changes: 0 }),

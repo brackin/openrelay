@@ -5,8 +5,9 @@
 // listen run, a timer that starts it, and the resident listen watch service (still called
 // -realtime so upgrades and remove find it).
 import { writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { lstatSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { homedir, userInfo } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
 /** @typedef {import('./context.mjs').ListenerContext} ListenerContext */
@@ -45,6 +46,85 @@ const execStart = (executable, ...args) =>
     ' ',
   );
 /**
+ * Whether env.HOME belongs to this OS account rather than a sandboxed temporary home.
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function ownHome(env = process.env) {
+  return !env.HOME || resolve(env.HOME) === resolve(userInfo().homedir);
+}
+/** @param {string} path @param {number} uid */
+function ownedSocket(path, uid) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  return info?.isSocket() && info.uid === uid;
+}
+/** @param {string} runtimeRoot */
+function currentUserRuntimeDir(runtimeRoot) {
+  if (typeof process.getuid !== 'function') return null;
+  const uid = process.getuid();
+  const dir = join(runtimeRoot, String(uid));
+  const bus = join(dir, 'bus');
+  try {
+    const dirInfo = lstatSync(dir);
+    if (!dirInfo.isDirectory() || dirInfo.uid !== uid) return null;
+    if (ownedSocket(bus, uid)) return { dir, bus };
+    // On minimal Linux hosts systemctl talks directly to the user manager.
+    // Its private socket is not a D-Bus session address.
+    return ownedSocket(join(dir, 'systemd', 'private'), uid) ? { dir, bus: null } : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * Finds a user manager even when sudo or a non-PAM shell omitted XDG_RUNTIME_DIR.
+ * @param {boolean | undefined} system
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {string} [runtimeRoot]
+ */
+export function systemdEnv(system, env = process.env, runtimeRoot = '/run/user') {
+  if (system || process.platform !== 'linux' || env.XDG_RUNTIME_DIR || !ownHome(env)) return env;
+  const found = currentUserRuntimeDir(runtimeRoot);
+  if (!found) return env;
+  return {
+    ...(found.bus ? { DBUS_SESSION_BUS_ADDRESS: 'unix:path=' + found.bus } : {}),
+    ...env,
+    XDG_RUNTIME_DIR: found.dir,
+  };
+}
+/**
+ * Reads whether systemd user lingering is enabled for this OS user on Linux.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {'yes' | 'no' | null}
+ */
+export function userLinger(env = process.env) {
+  if (process.platform !== 'linux' || !ownHome(env)) return null;
+  const username = userInfo().username;
+  if (!username) return null;
+  const r = spawnSync('loginctl', ['show-user', username, '-p', 'Linger', '--value'], {
+    env,
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  if (r.status !== 0) return null;
+  const value = r.stdout.trim();
+  return value === 'yes' || value === 'no' ? value : null;
+}
+/**
+ * Enables systemd user lingering for this OS user on Linux so user units start at boot and
+ * survive logout. Returns true only when loginctl exits 0.
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function enableUserLinger(env = process.env) {
+  if (process.platform !== 'linux' || !ownHome(env)) return false;
+  const username = userInfo().username;
+  if (!username) return false;
+  const r = spawnSync('loginctl', ['enable-linger', username], {
+    env,
+    timeout: 5000,
+    stdio: 'ignore',
+  });
+  return r.status === 0;
+}
+/**
  * Runs systemctl for system units, or for the user's units (--user); returns its trimmed
  * output and throws when it exits nonzero.
  * @param {ListenerContext} ctx
@@ -54,7 +134,7 @@ const execStart = (executable, ...args) =>
  */
 export function systemctl({ env }, system, ...parts) {
   const r = spawnSync('systemctl', [...(system ? [] : ['--user']), ...parts], {
-    env,
+    env: systemdEnv(system, env),
     encoding: 'utf8',
   });
   if (r.status !== 0)

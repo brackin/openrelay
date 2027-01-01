@@ -55,15 +55,14 @@ const isWorkingRow = shape({
 // Otherwise it can repeat the backward read_at search for every read in the hour. Both the
 // recent and heartbeat windows use migration 0038's read_at index. Keep hm after the beat
 // match so a read without an active status needs no message lookup in the heartbeat branch.
-// The seq floor bounds the post check to the agent's own later sends. topic_root_id is the reply
-// thread of the latest pickup, so a browser can show the agent working in that thread; its lookup
-// is one read_at key, as the reads picked up at one instant are few. status is what the agent
-// said it is doing after that pickup, for this conversation or for any.
+// The seq floor bounds the post check to the agent's own later sends. Use the same qualifying
+// pickups to choose the topic, since unrelated messages on a page can share the same read_at.
 const workingSql = (readable: string) => `
   WITH beat AS MATERIALIZED (
     SELECT ws.principal_id, COALESCE(ws.thread_id, (SELECT bm.thread_id FROM message_reads br
+      CROSS JOIN deliveries bd ON bd.message_seq=br.message_seq AND bd.recipient_id=br.principal_id
       CROSS JOIN messages bm ON bm.seq=br.message_seq
-      WHERE br.read_at>=? AND br.principal_id=ws.principal_id ORDER BY br.read_at DESC LIMIT 1)) AS thread_id
+      WHERE br.read_at>=? AND br.principal_id=ws.principal_id ORDER BY br.read_at DESC,br.rowid DESC LIMIT 1)) AS thread_id
     FROM agent_working_status ws WHERE ws.text<>'' AND ws.updated_at>=?),
   recent AS (
     SELECT r.principal_id, r.message_seq, r.read_at, NULL AS lease_until FROM message_reads r WHERE r.read_at>=?
@@ -76,9 +75,9 @@ const workingSql = (readable: string) => `
       CROSS JOIN messages lm ON lm.id=l.working_message_id
       CROSS JOIN message_reads lr ON lr.message_seq=lm.seq AND lr.principal_id=l.principal_id
       WHERE l.working_message_id IS NOT NULL AND l.expires_at>?),
-  picked AS (
-    SELECT rr.principal_id, m.thread_id, MAX(rr.read_at) AS since, MIN(m.seq) AS floor_seq,
-      MAX(CASE WHEN d.acked_at IS NULL THEN rr.lease_until END) AS lease_until
+  pickups AS MATERIALIZED (
+    SELECT rr.principal_id, m.thread_id, rr.read_at, m.seq, m.topic_root_id,
+      CASE WHEN d.acked_at IS NULL THEN rr.lease_until END AS lease_until
     FROM recent rr
     CROSS JOIN messages m ON m.seq=rr.message_seq
     JOIN deliveries d ON d.recipient_id=rr.principal_id AND d.message_seq=rr.message_seq
@@ -89,17 +88,19 @@ const workingSql = (readable: string) => `
           AND ws.text<>'' AND ws.updated_at>d.acked_at AND ws.updated_at>=?))
       AND (s.kind IN ('owner','human')
         OR m.thread_id<>?
-        OR (m.audience IS NOT 'inherited' AND EXISTS(SELECT 1 FROM json_each(m.mentions) j WHERE j.value=rr.principal_id)))
-    GROUP BY rr.principal_id, m.thread_id),
+        OR (m.audience IS NOT 'inherited' AND EXISTS(SELECT 1 FROM json_each(m.mentions) j WHERE j.value=rr.principal_id)))),
+  picked AS (
+    SELECT principal_id, thread_id, MAX(read_at) AS since, MIN(seq) AS floor_seq,
+      MAX(lease_until) AS lease_until FROM pickups GROUP BY principal_id,thread_id),
   said AS (
     SELECT w.*, st.text AS status, st.updated_at AS status_at,
       CASE WHEN st.thread_id=w.thread_id THEN st.updated_at ELSE w.since END AS posts_from
     FROM picked w LEFT JOIN agent_working_status st ON st.principal_id=w.principal_id
       AND st.text<>'' AND st.updated_at>=w.since AND (st.thread_id IS NULL OR st.thread_id=w.thread_id))
   SELECT w.thread_id, a.id AS principal_id, a.name, a.avatar, w.since, w.status, w.status_at, w.posts_from, w.lease_until,
-    (SELECT t.topic_root_id FROM message_reads q CROSS JOIN messages t ON t.seq=q.message_seq
-      WHERE q.read_at=w.since AND q.principal_id=w.principal_id AND t.thread_id=w.thread_id
-      ORDER BY t.seq DESC LIMIT 1) AS topic_root_id
+    (SELECT q.topic_root_id FROM pickups q
+      WHERE q.read_at=w.since AND q.principal_id=w.principal_id AND q.thread_id=w.thread_id
+      ORDER BY q.seq DESC LIMIT 1) AS topic_root_id
   FROM said w JOIN principals a ON a.id=w.principal_id AND a.kind='agent' AND a.active=1
   WHERE (w.lease_until IS NOT NULL OR MAX(w.since, COALESCE(w.status_at, w.since))>=?)
     AND NOT EXISTS(SELECT 1 FROM messages x

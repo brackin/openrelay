@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expectStatus } from '../../helpers/http.mjs';
 import { conversationFixture } from '../../helpers/conversation-api.mjs';
+import { wakeFixture } from '../../helpers/wake-deadlines.mjs';
+import { freezeSqlite } from '../replay/simultaneous.mjs';
 
 const create = (
   f,
@@ -194,6 +196,52 @@ test('deleting a channel is atomic, removes history, deliveries and open questio
   assert.equal(saved.revision, task.revision + 1);
   assert.equal(saved.available_to_agents, false);
   await f.expectCall(404, '/tasks/' + task.id, { key: f.b.key });
+});
+
+test('deletion withdraws private offers from closed topics before either callback can fire', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 0, 1) });
+  const { f, wake, events, calls } = await wakeFixture(t);
+  freezeSqlite(f.db);
+  t.after(() => Promise.all([wake.close(), events.close()]));
+  const thread = ok(await create(f, 'Plans', [f.a.id, f.b.id])).thread;
+  const source = await f.createMessage({ thread_id: thread.id }, { key: f.owner.key });
+  ok(
+    await f.call('/topics/' + source.id + '/closed', {
+      key: f.owner.key,
+      method: 'PUT',
+      body: { closed: true },
+    }),
+  );
+  const { task } = ok(
+    await f.call('/tasks', {
+      key: f.owner.key,
+      body: {
+        title: 'Review',
+        thread_id: thread.id,
+        source_message_id: source.id,
+        available_to_agents: true,
+        idempotency_key: crypto.randomUUID(),
+      },
+    }),
+  );
+  const pending = async (agent) =>
+    ok(await f.call('/inbox?attention_only=1', { key: agent.key })).items;
+  for (const agent of [f.a, f.b]) {
+    const offers = await pending(agent);
+    assert.equal(offers.length, 1);
+    assert.equal(offers[0].content.task_id, task.id);
+    assert.notEqual(offers[0].thread_id, thread.id);
+  }
+  ok(await remove(f, await meta(f, thread.id)));
+  for (const agent of [f.a, f.b]) {
+    assert.deepEqual(await pending(agent), []);
+    const saved = ok(await f.call('/tasks/' + task.id, { key: agent.key })).task;
+    assert.equal(saved.available_to_agents, false);
+    assert.equal(saved.thread_id, null);
+  }
+  t.mock.timers.tick(5000);
+  await Promise.all([wake.runOnce(), events.runOnce()]);
+  assert.deepEqual(calls, { native: [], events: [] });
 });
 
 test('deletion protects built-ins, ordinary groups and DMs and invalidates even an older inactive channel', async (t) => {

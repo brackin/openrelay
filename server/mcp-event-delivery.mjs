@@ -441,8 +441,9 @@ export class McpEventDelivery extends Outbox {
     const lapsed = this.ended(current, finished);
     if (lapsed)
       this.write(
-        'UPDATE mcp_event_queue SET state=?,next_attempt_at=NULL,lease_id=NULL,lease_until=NULL WHERE subscription_id=? AND lease_id=?',
+        'UPDATE mcp_event_queue SET state=?,retry_after=MAX(retry_after,?),next_attempt_at=NULL,lease_id=NULL,lease_until=NULL WHERE subscription_id=? AND lease_id=?',
         lapsed,
+        attempt.retryAfter,
         row.id,
         claim.lease,
       );

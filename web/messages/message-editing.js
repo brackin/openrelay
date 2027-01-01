@@ -5,7 +5,7 @@
 // focus then returns to the message's Edit action. One message is edited at a time. An edited
 // message shows a quiet "edited" beside its time for everyone, with when in its tooltip.
 /** @import { Message } from '../types.js' */
-/** @import { Chat } from '../chat/chat-state.js' */
+/** @import { Chat, ChatState } from '../chat/chat-state.js' */
 import { hasVisibleText, messageTooLong } from '../../scripts/shared/message-text.mjs';
 import { unauthorized } from '../shared/api-client.js';
 import { actionButton, actionSelector } from '../chat/chat-dom.js';
@@ -55,12 +55,24 @@ function editAction(action, id) {
 /**
  * One open editor: its message and row, the text it hides, its form and controls, and the Edit
  * action that opened it.
- * @typedef {{ chat: Chat, message: Message, row: HTMLElement, content: HTMLElement[], action: string,
+ * @typedef {{ chat: Chat, message: Message, row: HTMLElement|null, content: HTMLElement[], action: string,
  *   busy: boolean, epoch: number, attempt?: { key:string, text:string } } & ReturnType<typeof editorForm>} Editor
  */
+/** Keep a visible draft in focus. A hidden one can be resumed later.
+ * @param {ChatState} state */
+function canOpenEditor(state) {
+  const editing = state.editor;
+  if (!editing) return true;
+  // On narrow screens opening a topic can hide the entire main pane.
+  if (!editing.field.checkVisibility()) parkEditor(state);
+  else if (editing.busy || editing.field.value !== editing.field.defaultValue) {
+    editing.field.focus();
+    return false;
+  } else cancelEditor(editing);
+  return true;
+}
 /**
- * Opens the editor in place of the message's text. Another open editor with changes keeps focus
- * instead; one without changes closes.
+ * Opens the editor in place of the message's text.
  * @param {Chat} chat @param {Message} message @param {HTMLButtonElement} opener
  */
 function openEditor(chat, message, opener) {
@@ -69,15 +81,8 @@ function openEditor(chat, message, opener) {
     row?.querySelector('textarea')?.focus();
     return;
   }
-  const editing = chat.state.editor;
-  if (editing?.row.isConnected) {
-    const other = editing.field;
-    if (other.value !== other.defaultValue) {
-      other.focus();
-      return;
-    }
-    cancelEditor(editing);
-  }
+  const { state } = chat;
+  if (!canOpenEditor(state)) return;
   const body = $('.message-body', row);
   // The text and its Show more give way to the editor; the sender line and reactions stay.
   const content = /** @type {HTMLElement[]} */ (
@@ -86,23 +91,28 @@ function openEditor(chat, message, opener) {
         child instanceof HTMLElement && !child.matches('.message-meta, .message-reactions'),
     )
   );
+  const parked = state.parkedEdits.get(message.id);
   /** @type {Editor} */
-  const editor = {
+  const editor = parked ?? {
     chat,
     // Live updates mutate the transcript. Save against the version the author actually saw.
     message: { ...message },
-    epoch: chat.state.epoch,
-    row,
-    content,
-    action: /** @type {string} Edit actions carry one. */ (opener.dataset.action),
+    epoch: state.epoch,
+    row: null,
+    content: [],
+    action: '',
     busy: false,
     ...editorForm(message),
   };
+  if (parked) state.parkedEdits.delete(message.id);
+  else wireEditor(editor);
+  editor.row = row;
+  editor.content = content;
+  editor.action = /** @type {string} Edit actions carry one. */ (opener.dataset.action);
   for (const node of content) node.hidden = true;
   body.insertBefore(editor.form, body.querySelector(':scope > .message-reactions'));
   row.classList.add('is-editing');
-  chat.state.editor = editor;
-  wireEditor(editor);
+  state.editor = editor;
   const { field } = editor;
   field.focus({ preventScroll: true });
   field.setSelectionRange(field.value.length, field.value.length);
@@ -141,6 +151,33 @@ function wireEditor(editor) {
 function cancelEditor(editor) {
   if (!editor.busy) closeEditor(editor, null);
 }
+/** Remove the form before a row is hidden, discarded or cached. Never retain the old transcript.
+ * @param {Editor} editor */
+function detachEditor(editor) {
+  editor.form.remove();
+  for (const node of editor.content) node.hidden = false;
+  editor.row?.classList.remove('is-editing');
+  editor.row = null;
+  editor.content = [];
+  if (editor.chat.state.editor === editor) editor.chat.state.editor = null;
+}
+
+/** Reopening Edit restores the original version, draft and any in-flight save or retry key.
+ * @param {ChatState} state @param {Element} [panel] */
+export function parkEditor(state, panel) {
+  const { editor } = state;
+  if (!editor || (panel && !panel.contains(editor.row))) return;
+  detachEditor(editor);
+  if (editor.busy || editor.field.value !== editor.field.defaultValue)
+    state.parkedEdits.set(editor.message.id, editor);
+}
+/** Drop edits when the conversation disappears or the viewer loses access.
+ * @param {ChatState} state @param {string} thread */
+export function forgetEditors(state, thread) {
+  if (state.editor?.message.thread_id === thread) detachEditor(state.editor);
+  for (const [id, editor] of state.parkedEdits)
+    if (editor.message.thread_id === thread) state.parkedEdits.delete(id);
+}
 /**
  * Closes the editor, shows the text again with any saved change (and whatever else changed
  * while it was open), and returns focus to the Edit action that opened it
@@ -148,12 +185,10 @@ function cancelEditor(editor) {
  * @param {Editor} editor @param {{ content: unknown, edited_at: string } | null} saved
  */
 function closeEditor(editor, saved) {
-  const { chat, message, row, content, form, action } = editor,
-    shown = form.isConnected;
-  form.remove();
-  for (const node of content) node.hidden = false;
-  row.classList.remove('is-editing');
-  if (chat.state.editor === editor) chat.state.editor = null;
+  const { chat, message, form, action } = editor,
+    shown = form.checkVisibility();
+  detachEditor(editor);
+  chat.state.parkedEdits.delete(message.id);
   chat.actions.applyEdits(saved ? [{ id: message.id, ...saved }] : []);
   if (shown) editAction(action, message.id)?.focus({ preventScroll: true });
 }
@@ -201,18 +236,22 @@ function editFailure(failure) {
   return failure.message || 'Couldn’t save the change. Try again.';
 }
 
+/** A late failure in a parked editor must not move focus to a different chat.
+ * @param {Editor} editor @param {string} reason */
+function showEditError({ field, error }, reason) {
+  error.textContent = reason;
+  error.hidden = false;
+  if (field.checkVisibility()) field.focus({ preventScroll: true });
+}
+
 /** Saves a changed text; unchanged text just closes. A refusal stays in the editor. @param {Editor} editor */
 async function saveEdit(editor) {
-  const { chat, epoch, field, save, error } = editor;
+  const { chat, epoch, field, save } = editor;
   const text = field.value;
   if (editor.busy || epoch !== chat.state.epoch || !hasVisibleText(text)) return;
   if (text === field.defaultValue) return closeEditor(editor, null);
-  /** @param {string} reason */
-  const fail = (reason) => {
-    error.textContent = reason;
-    error.hidden = false;
-  };
-  if (messageTooLong(text)) return fail('This message is too long. Shorten it before saving.');
+  if (messageTooLong(text))
+    return showEditError(editor, 'This message is too long. Shorten it before saving.');
   editor.busy = field.readOnly = true;
   save.textContent = 'Saving…';
   syncSave(editor);
@@ -227,8 +266,7 @@ async function saveEdit(editor) {
     if (unauthorized(failure)) return;
     save.textContent = 'Save';
     syncSave(editor);
-    fail(editFailure(failure));
-    field.focus({ preventScroll: true });
+    showEditError(editor, editFailure(failure));
   }
 }
 
