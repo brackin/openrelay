@@ -27,7 +27,7 @@ import { activeStates } from './outbox.mjs';
  * @typedef {import('./outbox.mjs').WakeAgent} WakeAgent
  * @typedef {import('./mcp-event-delivery.mjs').Binding} Binding
  * @typedef {import('./mcp-event-protocol.mjs').Target} Target
- * @typedef {{principalId:string, tokenId:string, origin:string, expected?:string|null, requestKey?:string|null}} EventContext
+ * @typedef {import('./mcp-event-protocol.mjs').EventContext} EventContext
  * @typedef {ReturnType<typeof renewal>} Renewal
  * @typedef {Renewal & { binding: Binding, id: string, prior: QueueRow | undefined, target: Target, cached: boolean }} Subscription
  */

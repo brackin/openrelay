@@ -2,7 +2,7 @@
 import * as z from 'zod/v4';
 import { receiptHeader } from './operation-fields';
 import { record } from './db';
-import type { KeySource, Operation, ResponseMap, Role } from './operations';
+import type { Field, KeySource, Operation, ResponseMap, Role } from './operations';
 
 type Json = { [key: string]: unknown };
 const MAX = Number.MAX_SAFE_INTEGER;
@@ -79,8 +79,6 @@ function schema(value: z.ZodType): Json {
   const result = tidy(rest);
   return record(result) ? result : {};
 }
-/** A documented parameter's schema, whether it is required and its description. */
-type Field = { schema: z.ZodType; required?: boolean; description?: string };
 /** A parameter documents its own description beside its schema; query lists are comma-separated. */
 function parameter(name: string, where: 'query' | 'header' | 'path', field: Field): Json {
   const { description: own, ...rest } = schema(field.schema);

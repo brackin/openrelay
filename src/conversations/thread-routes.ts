@@ -50,12 +50,13 @@ import {
   MessageReceipts,
   Principal as PrincipalSchema,
   Thread,
+  threadKind,
   ThreadPage,
 } from '../api-schemas';
 
 const title = text('title', 120);
 /** Direct or group, `group` when absent. */
-const threadKind = refuse(z.enum(['group', 'direct']), {
+const newThreadKind = refuse(z.enum(threadKind.options), {
   code: 'invalid_kind',
   message: 'Choose direct or group.',
 });
@@ -69,7 +70,7 @@ const createThread = operation({
   body: z.object({
     title: documented({ type: 'string', minLength: 1, maxLength: 120 }),
     members: principalIds('members'),
-    kind: threadKind.optional().meta({ default: 'group' }),
+    kind: newThreadKind.optional().meta({ default: 'group' }),
   }),
   summary: 'Proactively create a group as any identity',
   description:

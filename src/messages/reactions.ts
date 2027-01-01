@@ -31,9 +31,9 @@ import { both, exists, literal, many, one, run, tx, shape, text, num, type Decod
 
 const isReactor = shape({ principal_id: text, name: text, kind: principalKind });
 type Reactor = Decoded<typeof isReactor>;
-type Reaction = { emoji: string; count: number; reacted: boolean; reactors: Reactor[] };
-type ReactionSummary = Pick<Reaction, 'emoji' | 'count' | 'reacted'>;
-type MessageReactions = { message_id: string; reactions: Reaction[] };
+type MessageReactions = z.output<typeof MessageReactionsSchema>;
+type Reaction = MessageReactions['reactions'][number];
+type ReactionSummary = Omit<Reaction, 'reactors'>;
 
 // One official catalog serves both the picker and API validation. Canonicalize
 // optional emoji presentation selectors so ❤ and ❤️ cannot split their counts.

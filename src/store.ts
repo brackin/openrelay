@@ -1,12 +1,6 @@
 // Atomic message persistence on SQLite: row decoding, bounded pages, delivery ACKs.
-import {
-  messageType,
-  type Message,
-  type MessageOrder,
-  type NewMessage,
-  type NewThread,
-  type Page,
-} from './types';
+import { messageType, type Message, type NewMessage, type NewThread, type Page } from './types';
+import type { SortOrder } from './operation-fields';
 import {
   both,
   exists,
@@ -299,7 +293,7 @@ export function listInbox(db: Db, principal: string, options: InboxOptions) {
 // seeking to the sequence bound in the thread and topic indexes on later pages.
 export function historyRange(
   column: 'seq' | 'root.seq',
-  order: MessageOrder,
+  order: SortOrder,
   cursor: number,
 ): [string, number[]] {
   if (order === 'asc') return [`AND ${column}>? ORDER BY ${column} ASC`, [cursor]];
@@ -311,7 +305,7 @@ export function historyRange(
 export function messageHistory(
   db: Db,
   scope: { thread: string } | { topic: string },
-  { after, limit, order }: PageOptions & { order: MessageOrder },
+  { after, limit, order }: PageOptions & { order: SortOrder },
 ) {
   const cursor = Number(after);
   const [range, params] = historyRange('seq', order, cursor);

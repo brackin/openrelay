@@ -6,7 +6,7 @@ import { button, prose } from './task-controls.js';
 import { taskStatus, dueLabel } from './task-cards.js';
 import { validTask } from './task-refresh.js';
 /** @import {Tasks} from './tasks.js' */
-/** @import {Task, TaskHistoryEntry} from '../types.js' */
+/** @import {Page, Task, TaskHistoryEntry} from '../types.js' */
 
 /** What an Activity entry says its author did. @type {Record<string, string>} */
 const HISTORY = {
@@ -97,7 +97,7 @@ function snapshot(task, personLabel) {
 }
 
 /** Revision numbers decrease. A partial response must not hide earlier revisions.
- * @param {{ items:TaskHistoryEntry[], has_more:boolean, next_cursor:string }} page @param {string} after */
+ * @param {Page<TaskHistoryEntry>} page @param {string} after */
 function validHistory({ items, has_more, next_cursor }, after) {
   if (!Array.isArray(items) || typeof has_more !== 'boolean') return false;
   let previous = after ? Number(after) : Infinity;

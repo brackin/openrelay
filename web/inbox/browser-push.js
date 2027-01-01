@@ -9,6 +9,7 @@ const SIGNED_OUT = 'Sign in to enable browser notifications.';
  * @typedef {{id?: string}} Session
  * @typedef {{id: string}} ActiveSession
  * @typedef {'on'|'off'|'blocked'|'enabling'|'error'} PushState
+ * @typedef {{state: PushState|'unsupported', message: string}} PushStatus
  */
 /** @param {Session} token @returns {token is ActiveSession} */
 const signedIn = (token) => !!token.id;
@@ -42,10 +43,10 @@ export class BrowserPush {
   /** @type {Session} */ session = {};
   /** @type {Promise<boolean> | null} */ operation = null;
   /** @type {'enable' | 'disable'} */ retryAction = 'enable';
-  current = { state: 'off', message: SIGNED_OUT };
+  /** @type {PushStatus} */ current = { state: 'off', message: SIGNED_OUT };
 
   /**
-   * @param {{ api: import('../shared/api-client.js').Api, onChange?: (status: { state: string, message: string }) => void,
+   * @param {{ api: import('../shared/api-client.js').Api, onChange?: (status: PushStatus) => void,
    *   onPush?: (data: {type:"mailbox_changed", principal_id?:string}) => void, onUnauthorized?: (error: Error) => void, environment?: typeof globalThis }} options
    */
   constructor({
@@ -80,6 +81,7 @@ export class BrowserPush {
       );
     return this.current.state === 'blocked' && permission !== 'denied';
   }
+  /** @returns {PushStatus} */
   status() {
     const unsupported = this.device.support();
     if (unsupported) return { state: 'unsupported', message: unsupported };

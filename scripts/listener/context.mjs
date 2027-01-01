@@ -231,7 +231,7 @@ export async function loadProfile(env) {
 // Setup and the CLI use the same listener operations. Reload the profile and settings
 // before each change, including a retry after a failed session binding.
 /**
- * @param {{cli: string, env: NodeJS.ProcessEnv}} options
+ * @param {Pick<ListenerContext, 'cli' | 'env'>} options
  * @param {boolean} [createRoot]
  */
 export async function listenerContext({ cli, env }, createRoot = false) {
@@ -244,7 +244,7 @@ export async function listenerContext({ cli, env }, createRoot = false) {
 /**
  * Builds the command's context. Creates the state directory first unless the command only
  * reads status, then reads the installed settings once.
- * @param {{ cli: string, env: NodeJS.ProcessEnv, nativeEngine: ListenerContext['nativeEngine'], profile: string, identity: ListenerContext['identity'] }} loaded
+ * @param {Pick<ListenerContext, 'cli' | 'env' | 'nativeEngine' | 'profile' | 'identity'>} loaded
  * @param {boolean} createRoot
  * @returns {Promise<ListenerContext>}
  */

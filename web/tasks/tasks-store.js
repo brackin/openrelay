@@ -3,13 +3,13 @@
 // authoritative, and a retry keeps its original revision and idempotency key.
 import { isRecord, rejected, retryKey } from '../shared/api-client.js';
 /** @import { Api } from '../shared/api-client.js' */
-/** @import { Task, Message } from '../types.js' */
+/** @import { Task, TaskMutation } from '../types.js' */
 /** @import { Context, Editor } from './task-editor.js' */
 /**
  * Retry an uncertain write unchanged, even after reloading the page.
  * @typedef {Record<string,unknown> & {result?:string,reason?:string,archived?:boolean}} Fields
  * @typedef {{path:string,method:'POST'|'PATCH',data:Fields & {idempotency_key:string},draft_scope:string}} Attempt
- * @typedef {{task:Task,message?:Message,changed:boolean,replayed:boolean}} SavedTask
+ * @typedef {Omit<TaskMutation,'task'> & {task:Task}} SavedTask
  * @typedef {{task_id?:string|null, context?:Context, value:Editor['draft']}} SavedDraft
  * @typedef {{review: string}} DamagedRetry
  * @typedef {{ drafts: Record<string, SavedDraft>, pending: Attempt | DamagedRetry | null }} State

@@ -34,7 +34,7 @@ import { teamEnrollmentPending, TEAM_THREAD_ID } from '../conversations/channels
 import { listTopics } from '../conversations/team';
 import { threadHistory } from '../conversations/thread-routes';
 import { topicPage } from '../conversations/topics';
-import { BrowserUnreadConversation } from '../status-schemas';
+import { BrowserUnread } from '../status-schemas';
 
 const listRefusal = {
   code: 'invalid_field',
@@ -265,10 +265,7 @@ const unread = operation({
     'Optional 1–100 message_ids adds unread_message_ids without returning message bodies or recording reads. ' +
     'Malformed/oversized lists return 400; any missing ID returns 404 without partial data. Stored human seen state is separate from agent receipts, topic markers and delivery ACKs; ' +
     'no historical state is inferred from them.',
-  responses: z.object({
-    conversations: z.array(BrowserUnreadConversation),
-    unread_message_ids: z.array(id).optional(),
-  }),
+  responses: BrowserUnread,
   run({ env, p }, { query: { message_ids: ids } }) {
     if (!ids) return reply({ conversations: unreadConversations(env.DB, p.id) });
     // Resolve the whole batch once in request order. Keep seen and own rows for

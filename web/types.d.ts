@@ -24,6 +24,13 @@ export type NativeWakeStatus = output<Status['NativeWakeStatus']>;
 export type NotificationItem = output<Status['BrowserNotification']>;
 export type UnreadConversation = output<Status['BrowserUnreadConversation']>;
 export type WorkingThread = output<Status['BrowserWorkingThread']>;
+export type NotificationPage = output<Status['BrowserNotificationPage']>;
+/** The unread summary when the request names messages to check. */
+export type UnreadPage = Required<output<Status['BrowserUnread']>>;
+export type WorkingPage = output<Status['BrowserWorking']>;
+export type PairingStatus = output<Agents['PairingStatus']>;
+export type DeliverySummary = output<API['DeliverySummary']>;
+export type ClientSelfUpdate = output<Status['ClientSelfUpdate']>;
 export type SearchHit = output<API['SearchHit']>;
 export type MessageReceipts = output<API['MessageReceipts']>;
 export type TopicStatus = output<API['TopicStatus']>;
@@ -42,17 +49,25 @@ export type Person = Pick<Principal, 'id' | 'name' | 'kind' | 'avatar' | 'revisi
 };
 
 /** A conversation: Team, a custom channel, a group or a DM. */
-export interface Thread {
-  id: string;
-  kind?: 'group' | 'direct';
-  title?: string;
-  members?: Person[];
-  participants?: Person[];
-  last_message?: Message | null;
-  message_count?: number;
-  revision?: number;
-  last_message_seq?: number | null;
+export type Thread = Pick<WireThread, 'id'> &
+  Partial<
+    Pick<WireThread, 'kind' | 'title' | 'message_count' | 'revision' | 'last_message_seq'>
+  > & {
+    members?: Person[];
+    participants?: Person[];
+    last_message?: Message | null;
+  };
+type WireThread = output<API['Thread']>;
+
+/** A page of any list. */
+export interface Page<T> {
+  items: T[];
+  next_cursor: string;
+  has_more: boolean;
 }
+export type AgentInstructions = output<Status['AgentInstructions']>;
+export type CoordinationPolicy = output<Status['CoordinationPolicy']>;
+export type TaskMutation = output<Tasks['TaskMutation']>;
 
 // A full message can carry the extra fields from a topic listing, including its reply counts.
 type Topic = output<API['TopicPage']>['items'][number];

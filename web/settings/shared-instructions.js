@@ -6,7 +6,8 @@ import { renderInstructions, say } from './settings-content.js';
 import { api, dateText, state, setError, isOwner } from './settings-session.js';
 const MAX_BYTES = 12000;
 /**
- * @typedef {{ version: number, instructions: string, updated_at?: string }} Skill
+ * @import { CoordinationPolicy } from '../types.js'
+ * @typedef {Pick<CoordinationPolicy,'version'|'instructions'> & Partial<Pick<CoordinationPolicy,'updated_at'>>} Skill
  */
 
 const draftKey = () => 'openrelay-skill-draft:' + state.me?.id;

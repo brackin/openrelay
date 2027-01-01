@@ -11,7 +11,7 @@ import { signedOut } from '../shared/api-client.js';
 /**
  * @import { Person, NotificationItem } from '../types.js'
  * @import { Api, ApiError } from '../shared/api-client.js'
- * @import { NotificationPage } from './notification-page.js'
+ * @import { NotificationPage } from '../types.js'
  * @typedef {{ container:HTMLElement, api:Api, avatar:(name:string, id:string)=>HTMLElement,
  *   onMenu:()=>void, badge: ReturnType<typeof import('./inbox-badge.js').createInboxBadge>, onOpen:(item:NotificationItem)=>Promise<unknown>,
  *   onMessages:()=>void, onRead:()=>Promise<void> }} InboxOptions

@@ -13,8 +13,8 @@ function storedRequest(key, value) {
 }
 
 /**
- * @typedef {{ principal_id: string, status: 'invited'|'pending'|'approved'|'rejected'|'expired' }} Receipt
- * @param {{ api: import('../shared/api-client.js').Api, onStatus: (receipt: Receipt, pending: boolean) => void, onFailure: (error: any) => void }} options
+ * @import { PairingStatus } from '../types.js'
+ * @param {{ api: import('../shared/api-client.js').Api, onStatus: (receipt: PairingStatus, pending: boolean) => void, onFailure: (error: any) => void }} options
  */
 export function invitationWatch({ api, onStatus, onFailure }) {
   let key = '',

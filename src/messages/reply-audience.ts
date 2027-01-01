@@ -5,15 +5,13 @@ import { exists, many, maybe, num, one, shape, text } from '../db';
 import { broadcastSequences } from './message-metadata';
 import { fail } from '../security';
 import { mentionTargets } from '../store';
-import type { Env, NewMessage, Principal } from '../types';
+import type { Env, NewMessage } from '../types';
+import type { findThread } from '../conversations/conversation-access';
+import type { AccessScope } from '../operations';
+import type { Send } from './message-input';
 
-type Conversation = { id: string; kind: string };
-type Sender = { env: Env; p: Principal };
-type Attention = {
-  mentions: string[];
-  notify: 'reply' | 'topic' | 'all' | undefined;
-  expected: string[] | undefined;
-  replyTo: string | undefined;
+type Conversation = Pick<NonNullable<ReturnType<typeof findThread>>, 'id' | 'kind'>;
+type Attention = Pick<Send, 'mentions' | 'notify' | 'expected' | 'replyTo'> & {
   root: string | undefined;
 };
 type Selection = Pick<NewMessage, 'audience' | 'recipients'>;
@@ -28,7 +26,7 @@ function audienceChanged(): never {
   );
 }
 
-function activePeers({ env, p }: Sender, thread: Conversation) {
+function activePeers({ env, p }: AccessScope, thread: Conversation) {
   // Routing needs membership and activity, not each participant's profile and avatar.
   const members = many(
     env.DB,
@@ -59,7 +57,7 @@ function legacyAudience(env: Env, seq: number, mentions: string[]) {
 
 // Called only after checking the parent and root in the authorized conversation.
 // A named group stays fixed even when it included every member at the time.
-function inherit({ env, p }: Sender, id: string, everyone: string[]): Selection {
+function inherit({ env, p }: AccessScope, id: string, everyone: string[]): Selection {
   const row = one(
     env.DB,
     shape({ seq: num, sender_id: text, mentions: maybe(text), audience: maybe(text) }),
@@ -92,7 +90,7 @@ function inheritsAudience(notify: Attention['notify']) {
   return notify === 'reply' || notify === 'topic';
 }
 
-function selectAudience(sender: Sender, everyone: string[], request: Attention): Selection {
+function selectAudience(sender: AccessScope, everyone: string[], request: Attention): Selection {
   const { mentions, notify, replyTo, root } = request;
   if (mentions.some((target) => !everyone.includes(target)))
     fail(
@@ -116,7 +114,7 @@ function selectAudience(sender: Sender, everyone: string[], request: Attention):
   return answer;
 }
 
-export function recipientsIn(sender: Sender, thread: Conversation, request: Attention) {
+export function recipientsIn(sender: AccessScope, thread: Conversation, request: Attention) {
   const { env } = sender;
   const { expected, replyTo } = request;
   const { everyone, inactive } = activePeers(sender, thread);

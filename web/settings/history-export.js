@@ -10,7 +10,7 @@ const incomplete = () =>
 
 /** @typedef {{id:string, seq?:number}} Row */
 /** Both lists use ascending numeric cursors. A partial page must never look like the last one.
- * @param {{items:Row[],has_more:boolean,next_cursor:string}} page @param {number} after */
+ * @param {import('../types.js').Page<Row>} page @param {number} after */
 function nextCursor(page, after) {
   if (!forwardPage(page, String(after))) throw incomplete();
   const next = Number(page.next_cursor);

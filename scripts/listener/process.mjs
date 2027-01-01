@@ -125,7 +125,7 @@ async function serve(path, { purpose, limit }, answer) {
 // A native watch owns its sessions and handles the whole check. An independent
 // watch only continues a managed page after the timer's own check has finished.
 /** @typedef {'check' | 'more'} CheckRequest */
-/** @type {(root: string, request?: CheckRequest) => Promise<{ forwarded: true, awaiting_processing: true } | null>} */
+/** @type {(root: string, request?: CheckRequest) => Promise<import('./check.mjs').ForwardedCheck | null>} */
 export const forwardCheck = (root, request = 'check') =>
   ask(runtimeSocket(root), request, { timeout: 2000, late: forwarded });
 /** @type {(root: string, requestCheck: () => void, request?: CheckRequest) => Promise<() => Promise<void>>} */
@@ -274,7 +274,7 @@ function runWorkers(children, { cli, profile, env, everySeconds }, signal) {
   return Promise.all([repeat('watch', 1000), repeat('run', everySeconds * 1000)]);
 }
 
-/** @param {{ root: string, profile: string, cli: string, env: NodeJS.ProcessEnv, everySeconds: number }} options */
+/** @param {Pick<import('./context.mjs').ListenerContext, 'root' | 'profile' | 'cli' | 'env'> & { everySeconds: number }} options */
 export async function supervise(options) {
   const { root } = options;
   if ((await processStatus(root)).active) throw Error('A supervisor already owns this profile.');

@@ -131,7 +131,7 @@ function checkJavaScript(target, staged, entry) {
 /**
  * Writes every new file beside the one it replaces, with that file's permissions, and checks the
  * JavaScript with node --check. Throws, leaving nothing behind, when any check fails.
- * @param {Map<string, { bytes: Buffer, mode?: number }>} targets
+ * @param {import('./update.mjs').Targets} targets
  * @param {string} [entry] The installed JavaScript entry point, whatever its name.
  */
 export async function stage(targets, entry) {

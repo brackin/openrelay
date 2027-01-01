@@ -126,7 +126,7 @@ function prepareAttempt({ state }, prefix, { value, thread }) {
   }
   return true;
 }
-/** @typedef {{recipient_count: number, inactive_skipped?: number, warning?: string}} DeliverySummary */
+/** @import { DeliverySummary } from '../types.js' */
 /** @param {DeliverySummary | undefined} delivery */
 function deliveryNote(delivery) {
   if (!delivery) return '';

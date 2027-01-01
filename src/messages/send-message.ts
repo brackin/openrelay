@@ -30,11 +30,11 @@ import {
   reply,
   type SignedIn,
 } from '../operations';
-import { sendBody, type Send } from './message-input';
+import { messageTypes, sendBody, type Send } from './message-input';
 import { both, exists, num, one, shape, text as column } from '../db';
 import { bindManagedReply, guardDelivery, guardTurn } from '../delivery/turns';
 import { refuseClosed } from '../conversations/closed-topics';
-import { Message } from '../api-schemas';
+import { DeliverySummary, Message } from '../api-schemas';
 
 /** A first message to `recipients` opens their direct conversation, or a new group. */
 function newConversation(env: Env, p: Principal, recipients: string[]): MessagePlan {
@@ -206,15 +206,10 @@ async function resend(c: SignedIn, message: Stored, confirmation: ReturnType<typ
     delivery: { recipient_count: count },
   });
 }
-const deliverySummary = z.object({
-  recipient_count: z.int().nonnegative(),
-  inactive_skipped: z.int().nonnegative().optional(),
-  warning: z.enum(['implicit_broadcast', 'reply_audience_expanded']).optional(),
-});
 
 // Preserve the legacy default audience but surface surprising implicit broadcasts.
 function deliverySummaryFor(env: Env, send: Send, plan: MessagePlan) {
-  const summary: z.infer<typeof deliverySummary> = {
+  const summary: z.infer<typeof DeliverySummary> = {
     recipient_count: plan.recipients.length,
     inactive_skipped: plan.inactive_skipped ?? 0,
   };
@@ -235,6 +230,14 @@ function deliverySummaryFor(env: Env, send: Send, plan: MessagePlan) {
     summary.warning = 'implicit_broadcast';
   return summary;
 }
+
+const sendResponse = z.object({
+  message: Message,
+  replayed: z.boolean(),
+  delivery: DeliverySummary,
+  acknowledged_input: identifier.optional(),
+  ...attention,
+});
 
 export const sendMessage = operation({
   client: 'send_message',
@@ -265,22 +268,10 @@ export const sendMessage = operation({
   responses: {
     200: {
       description: 'Identical send replay',
-      schema: z.object({
-        message: Message,
-        replayed: z.literal(true),
-        delivery: deliverySummary,
-        acknowledged_input: identifier.optional(),
-        ...attention,
-      }),
+      schema: sendResponse.extend({ replayed: z.literal(true) }),
     },
     201: {
-      schema: z.object({
-        message: Message,
-        replayed: z.boolean(),
-        delivery: deliverySummary,
-        acknowledged_input: identifier.optional(),
-        ...attention,
-      }),
+      schema: sendResponse,
     },
   },
   async run(c, { body: send, key }) {
@@ -361,7 +352,7 @@ export const sendMessage = operation({
           'One other principal opens or reuses a DM. Two to 31 others create a new group. To reuse a group, send thread_id instead.',
         ),
       thread_id: identifier.optional().describe('A conversation ID, such as thr_team.'),
-      type: z.enum(['text', 'json', 'url', 'artifact']).default('text'),
+      type: messageTypes.default('text'),
       content: z
         .unknown()
         // Keep discovery flat for hosts that reject recursive JSON Schema references.

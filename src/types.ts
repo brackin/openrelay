@@ -1,6 +1,12 @@
 // Shared TypeScript types: Env bindings, Principal, Message, Page and new messages.
 import type { NativeWakeService } from './delivery/native-wake';
 import type { McpEventsService } from './mcp/mcp-events';
+import type { z } from 'zod/v4';
+import {
+  Message as MessageSchema,
+  principalKind as principalKinds,
+  type threadKind,
+} from './api-schemas';
 import { literal, maybe, num, optional, shape, text, type Db, type Decoded } from './db';
 // The request context server/app.mjs passes: background work it drains before closing storage.
 export interface RequestContext {
@@ -31,7 +37,7 @@ export interface Env {
     connectionCount?(principal: string): number;
   };
 }
-export const principalKind = literal('owner', 'human', 'agent');
+export const principalKind = literal(...principalKinds.options);
 export const isPrincipal = shape({
   id: text,
   name: text,
@@ -45,7 +51,7 @@ export const isPrincipal = shape({
 });
 /** A principals row; every kind has the same columns. */
 export type Principal = Decoded<typeof isPrincipal>;
-export const messageType = literal('text', 'json', 'url', 'artifact');
+export const messageType = literal(...MessageSchema.shape.type.options);
 /** What a sender supplies; each message type has its own content. */
 export type MessageBody =
   | { type: 'text'; content: string }
@@ -70,8 +76,7 @@ export interface Message {
   /** When the sender last edited the content; absent while it reads as sent. */
   edited_at?: string;
 }
-export type NewThread = { title: string; members: string[]; kind: 'group' | 'direct' };
-export type MessageOrder = 'asc' | 'desc';
+export type NewThread = { title: string; members: string[]; kind: z.output<typeof threadKind> };
 /** The conversation and audience resolved before writing a message. */
 export interface MessagePlan {
   inactive_skipped?: number;

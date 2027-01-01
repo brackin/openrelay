@@ -1,11 +1,12 @@
 // Return exactly the reserved delivery and its authorized context. Construct
 // this inside receiverWrite so a failed read rolls back the claim as well.
 import * as z from 'zod/v4';
-import { Message, participant, id } from '../api-schemas';
+import { Message, participant, id, threadKind } from '../api-schemas';
 import { CoordinationPolicy } from '../status-schemas';
 import { wakePolicy } from '../agents/coordination';
 import { threadAccess, viewerTitle } from '../conversations/conversation-access';
-import { many, one, shape, text, literal, both } from '../db';
+import { many, one, shape, text, both } from '../db';
+import { principalKind } from '../types';
 import { decodeMessage, isMessageRow } from '../store';
 import { withMessageMetadata } from '../messages/message-metadata';
 import { recordMessageReads } from '../messages/read-receipts';
@@ -19,7 +20,7 @@ export const wakeEnvelope = z.object({
   message: Message,
   thread: z.object({
     id,
-    kind: z.enum(['group', 'direct']),
+    kind: threadKind,
     title: z.string(),
     members: z.array(participant),
   }),
@@ -41,7 +42,7 @@ export function envelope(c: SignedIn, seq: number, revision: number) {
   // This is the roster the host needs for routing. Never load avatar blobs for a prompt.
   const members = many(
     env.DB,
-    shape({ id: text, name: text, kind: literal('agent', 'owner', 'human') }),
+    shape({ id: text, name: text, kind: principalKind }),
     `SELECT p.id,p.name,p.kind FROM thread_members tm JOIN principals p ON p.id=tm.principal_id
       WHERE tm.thread_id=? ORDER BY p.created_at,p.id`,
     current.id,

@@ -33,7 +33,7 @@ async function validate(ctx, engine) {
   validateInputProtocol(recipe);
 }
 
-/** @param {{status?:number,retryAfter?:string}} error @param {boolean} uncertain */
+/** @param {import('../shared/transport.mjs').Refusal} error @param {boolean} uncertain */
 function fallback(error, uncertain) {
   const status = error.status ?? 0;
   // An older server may only offer the event stream. Check infrequently
@@ -42,7 +42,7 @@ function fallback(error, uncertain) {
   const delay = Math.max(legacy ? 300000 : 0, retryAfterDelay(error.retryAfter));
   return { state: uncertain ? 'uncertain' : 'unsupported', retryAt: Date.now() + delay };
 }
-/** @param {{status:number, retryAfter?:string}} error @param {boolean} outstanding */
+/** @param {import('../shared/transport.mjs').Refusal & {status:number}} error @param {boolean} outstanding */
 function refusal(error, outstanding) {
   if ([404, 405, 429, 501].includes(error.status)) return fallback(error, outstanding);
   if (error.status >= 400 && error.status < 500 && error.status !== 408) throw error;

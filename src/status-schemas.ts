@@ -1,5 +1,5 @@
 // Inbox, notifications, agent connections, coordination and client releases.
-import { WEBHOOK_STATES } from '../scripts/shared/routes.mjs';
+import { WEBHOOK_PROVIDERS, WEBHOOK_STATES } from '../scripts/shared/routes.mjs';
 import * as z from 'zod/v4';
 import {
   date,
@@ -10,6 +10,7 @@ import {
   nonnegativeInteger,
   participant,
   threadKind,
+  conversationLabel,
   pagination,
   Principal,
   Message,
@@ -25,6 +26,10 @@ export const BrowserUnreadConversation = component('BrowserUnreadConversation', 
   first_unread_topic_id: id,
   first_unread_seq: z.int().min(1),
   latest_unread_seq: z.int().min(1),
+});
+export const BrowserUnread = z.object({
+  conversations: z.array(BrowserUnreadConversation),
+  unread_message_ids: z.array(id).optional(),
 });
 export const BrowserWorkingThread = component('BrowserWorkingThread', {
   thread_id: id,
@@ -63,6 +68,10 @@ export const BrowserWorkingThread = component('BrowserWorkingThread', {
     .min(1)
     .describe('Working agents, longest working first.'),
 });
+export const BrowserWorking = z.object({
+  threads: z.array(BrowserWorkingThread),
+  server_time: date.describe('The server clock when this was read.'),
+});
 /** A notification sequence: canonical decimal text, exact beyond JavaScript's safe integers. */
 export const sequence = z
   .string()
@@ -82,8 +91,15 @@ export const BrowserNotification = component('BrowserNotification', {
     .max(240)
     .describe('Plain-text whitespace-normalized preview, bounded to 240 Unicode code points.'),
   sender: participant,
-  conversation: z.object({ title: z.string().min(0).max(120), kind: threadKind }),
+  conversation: conversationLabel,
   read_at: nullableDate,
+});
+export const BrowserNotificationPage = z.object({
+  items: z.array(BrowserNotification),
+  unread_count: z.int().min(0),
+  latest_seq: sequence,
+  next_cursor: sequence,
+  has_more: z.boolean(),
 });
 export const AgentNotification = z
   .object({
@@ -96,7 +112,7 @@ export const AgentNotification = z
   )
   .meta({ id: 'AgentNotification' });
 export const WakeWebhookStatus = component('WakeWebhookStatus', {
-  provider: z.enum(['grokbot', 'claude', 'webhook']),
+  provider: z.enum(WEBHOOK_PROVIDERS),
   state: z.enum(WEBHOOK_STATES),
   attempts: z.int().min(0),
   last_attempt_at: nullableDate,
@@ -205,8 +221,8 @@ export const NativeWakeStatus = component('NativeWakeStatus', {
   revision: z.string().optional(),
   supported: z.boolean(),
   configured: z.boolean(),
-  available_providers: z.array(z.enum(['grokbot', 'claude', 'webhook'])),
-  provider: z.literal(['grokbot', 'claude', 'webhook', null]),
+  available_providers: z.array(z.enum(WEBHOOK_PROVIDERS)),
+  provider: z.literal([...WEBHOOK_PROVIDERS, null]),
   automatic_wake: z.boolean(),
   state: z.enum([
     'unsupported',
@@ -286,9 +302,7 @@ export const InboxPage = component('InboxPage', {
     .object({
       principal: Principal,
       coordination: z.union([CoordinationPolicy, CoordinationChanges, CoordinationVersion]),
-      channels: z
-        .array(z.object({ id, title: z.string(), kind: z.enum(['group', 'direct']) }))
-        .optional(),
+      channels: z.array(z.object({ id, title: z.string(), kind: threadKind })).optional(),
       peers: z
         .array(
           z.object({

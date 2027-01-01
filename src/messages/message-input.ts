@@ -1,11 +1,12 @@
 // Validate wire data before looking up a conversation. Edits reuse the same text rule.
 import { isMessageText } from '../../scripts/shared/message-text.mjs';
 import * as z from 'zod/v4';
+import { Message as MessageSchema } from '../api-schemas';
 import { record } from '../db';
 import type { MessageBody } from '../types';
 import { issue, principalIds, refuse, strict, text, type Refusal } from '../operations';
 
-const messageTypes = z.enum(['text', 'json', 'url', 'artifact']);
+export const messageTypes = z.enum(MessageSchema.shape.type.options);
 type Ctx = z.core.$RefinementCtx;
 
 export const textRefusal = {

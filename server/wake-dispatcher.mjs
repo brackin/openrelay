@@ -345,7 +345,7 @@ export class NativeWakeDispatcher extends Outbox {
       ...summary,
     });
   }
-  /** @param {{ provider: string, token: string }} target @param {WakeClaim} batch @returns {RequestInit} */
+  /** @param {Pick<import('./wake-target.mjs').WakeTarget, 'provider' | 'token'>} target @param {WakeClaim} batch @returns {RequestInit} */
   wakeRequest(target, { eventId, body }) {
     // Claude only accepts the fixed trigger text. Other receivers get counts, never content.
     if (target.provider === 'claude')

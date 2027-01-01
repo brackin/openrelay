@@ -7,7 +7,8 @@ import { applyNewerEdit } from './paged-feed.js';
 import { editThreadPreview } from './chat-sidebar-preview.js';
 import { renderBranch, renderFeed } from './chat-transcript.js';
 
-/** @typedef {{ id: string, thread_id?: string, content: unknown, edited_at: string }} Edit */
+/** @import { Message, Page } from '../types.js' */
+/** @typedef {Pick<Message,'id'|'content'> & Required<Pick<Message,'edited_at'>> & Partial<Pick<Message,'thread_id'>>} Edit */
 
 /** @param {any} page @param {Map<string,Edit>} pending */
 function mergeEdits(page, pending) {
@@ -131,7 +132,7 @@ function retryEditRead(chat, error) {
   return true;
 }
 
-/** @param {{ items: Edit[], has_more:boolean }} page */
+/** @param {Omit<Page<Edit>,'next_cursor'>} page */
 function editPage(page) {
   return (
     typeof page.has_more === 'boolean' &&
@@ -146,7 +147,7 @@ function editPage(page) {
   );
 }
 
-/** @param {{ items: Edit[], has_more:boolean, next_cursor: string }} page
+/** @param {Page<Edit>} page
  * @param {bigint} after @param {bigint} covered */
 function editCursor(page, after, covered) {
   const next = cursor(page.next_cursor);

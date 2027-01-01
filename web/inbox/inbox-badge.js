@@ -15,7 +15,7 @@ export function showBadgeCount(label, count, enabled = true) {
 
 /**
  * @param {{ api: import('../shared/api-client.js').Api, onPush?: () => unknown,
- *   onPushChange?: (status: { state: string, message: string }) => void }} options
+ *   onPushChange?: (status: import('./browser-push.js').PushStatus) => void }} options
  */
 export function createInboxBadge({ api, onPush, onPushChange }) {
   /** @type {Person | null} The signed-in human; agents have no Inbox. */

@@ -17,7 +17,7 @@ import {
   type SignedIn,
 } from '../operations';
 import { date, nullableId } from '../api-schemas';
-import { BrowserWorkingThread } from '../status-schemas';
+import { BrowserWorking, type BrowserWorkingThread } from '../status-schemas';
 import { fail, hash } from '../security';
 
 /** How long a pickup, or a status said since, shows its agent as working when no post follows. */
@@ -172,10 +172,7 @@ const working = operation({
     'Only working entries are returned, never message content. Reading records nothing and invokes no model. ' +
     'status is what the agent said it is doing (set_working_status) since that pickup, or null. ' +
     'A pickup advances the reads cursor of /browser/changes, a post its messages cursor, a reaction its reactions cursor, and a status, native turn renewal or delivery acknowledgment its working_statuses cursor; expiry produces no event, so drop each entry at expires_at.',
-  responses: z.object({
-    threads: z.array(BrowserWorkingThread),
-    server_time: date.describe('The server clock when this was read.'),
-  }),
+  responses: BrowserWorking,
   run({ env, p }) {
     const now = new Date();
     return reply({ threads: agentsWorking(env, p, now), server_time: now.toISOString() });

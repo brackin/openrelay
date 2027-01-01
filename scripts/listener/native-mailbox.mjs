@@ -504,8 +504,7 @@ async function drainMailbox(drain) {
 }
 /**
  * Each result is fsynced before sending. Retrying a send or ACK never reruns tools.
- * @param {{ identity: import('./native-runtime.mjs').Identity, root: string, engine: import('./native-runtime.mjs').NativeRuntime,
- *   request?: typeof requestJSON, deferred?: ReadonlySet<string> }} options
+ * @param {Pick<Drain, 'identity' | 'root' | 'engine' | 'deferred'> & { request?: typeof requestJSON }} options
  * @returns {Promise<NativeDrain>}
  */
 export async function drainNative({ identity, root, engine, request = requestJSON, deferred }) {
